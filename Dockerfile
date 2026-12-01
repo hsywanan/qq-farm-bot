@@ -1,13 +1,12 @@
-# syntax=docker/dockerfile:1.7
+# Railway / 通用 Docker 构建
+# 本文件刻意不使用 # syntax 指令、ARG-in-FROM 与 BuildKit cache mount，
+# 以便在任何版本的构建器（含 Railway Metal Builder）上都能通过解析。
+# 构建上下文必须是仓库根目录。
 
-ARG NODE_IMAGE=node:20.19.6-alpine3.21
+FROM node:20.19.6-alpine3.21 AS pnpm-base
+
 ARG PNPM_VERSION=10.30.2
 ARG NPM_REGISTRY=https://registry.npmmirror.com/
-
-FROM ${NODE_IMAGE} AS pnpm-base
-
-ARG PNPM_VERSION
-ARG NPM_REGISTRY
 
 WORKDIR /app
 
@@ -17,8 +16,7 @@ RUN npm config set registry "${NPM_REGISTRY}" \
     && pnpm config set store-dir /pnpm/store \
     && pnpm --version
 
-# Dependency installation is isolated from source copies so normal code changes
-# keep this expensive layer cached. The store cache also survives lockfile edits.
+# 依赖层与源码层分离，代码改动不会重装依赖
 FROM pnpm-base AS workspace-deps
 
 COPY pnpm-workspace.yaml pnpm-lock.yaml package.json ./
@@ -26,11 +24,8 @@ COPY core/package.json ./core/
 COPY web/package.json ./web/
 COPY packages/session-contract/package.json ./packages/session-contract/
 
-RUN --mount=type=cache,id=qq-farm-pnpm-store,target=/pnpm/store,sharing=locked \
-    pnpm install --frozen-lockfile
+RUN pnpm install --frozen-lockfile
 
-# Web and Core use independent stages. BuildKit can reuse or execute them
-# independently instead of rebuilding Web after a Core-only source change.
 FROM workspace-deps AS web-builder
 
 COPY web ./web
@@ -44,8 +39,6 @@ COPY tools/record-build.cjs ./tools/
 COPY core ./core
 RUN pnpm -C core build:ts
 
-# Production dependencies have their own cached stage and are unaffected by
-# application source changes.
 FROM pnpm-base AS prod-deps
 
 COPY pnpm-workspace.yaml pnpm-lock.yaml package.json ./
@@ -53,12 +46,11 @@ COPY core/package.json ./core/
 COPY web/package.json ./web/
 COPY packages/session-contract/package.json ./packages/session-contract/
 
-RUN --mount=type=cache,id=qq-farm-pnpm-store,target=/pnpm/store,sharing=locked \
-    pnpm -C core install --prod --frozen-lockfile
+RUN pnpm -C core install --prod --frozen-lockfile
 
 # ==========================================
 
-FROM ${NODE_IMAGE} AS runner
+FROM node:20.19.6-alpine3.21 AS runner
 
 WORKDIR /app/core
 
