@@ -220,7 +220,7 @@ const CONFIG: RuntimeConfig = {
     farmCheckIntervalMax: 5000,
     friendCheckIntervalMin: 12000,
     friendCheckIntervalMax: 15000,
-    adminPort: Number(process.env.ADMIN_PORT),
+    adminPort: Number(process.env.ADMIN_PORT || process.env.PORT),
     adminPassword: process.env.ADMIN_PASSWORD,
 };
 
