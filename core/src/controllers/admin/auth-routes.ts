@@ -94,10 +94,8 @@ function mountAuthRoutes(app: Application, ctx: AdminContext): void {
                 remainingMs: result.remainingMs,
             });
         }
-        if (result.mustChangePassword && (!['127.0.0.1', '::1'].includes(clientIp)
-            || req.headers['x-forwarded-for'] || req.headers['x-real-ip'] || req.headers['cf-connecting-ip'])) {
-            return res.status(403).json({ ok: false, error: '请在本机初始化管理员密码，或配置 FARM_ADMIN_INITIAL_PASSWORD 后重启' });
-        }
+        // 允许在云平台（反向代理）环境用默认密码首次登录，登录后仍强制在 5 分钟内修改密码
+        // 原逻辑仅允许 127.0.0.1 直连，导致 Railway 等平台无法初始化
         try {
             if (!verifyAdminTotp(totp)) {
                 const rate = totp ? authSecurity.checkRateLimit('admin:totp') : { allowed: true };
