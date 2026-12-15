@@ -2,7 +2,7 @@
 setlocal EnableExtensions EnableDelayedExpansion
 
 set "ROOT=%~dp0"
-set "KEEP_DATA=0"
+set "KEEP_DATA=1"
 set "FAILED=0"
 if defined FARM_RUNTIME_DIR (
     set "RT_DIR=%FARM_RUNTIME_DIR%"
@@ -12,6 +12,7 @@ if defined FARM_RUNTIME_DIR (
 
 for %%A in (%*) do (
     if /I "%%~A"=="--keep-data" set "KEEP_DATA=1"
+    if /I "%%~A"=="--remove-data" set "KEEP_DATA=0"
     if /I "%%~A"=="--help" goto :usage
     if /I "%%~A"=="-h" goto :usage
 )
@@ -57,7 +58,8 @@ call :remove_dir "%ROOT%web\node_modules"
 call :remove_dir "%ROOT%core\dist"
 call :remove_dir "%ROOT%packages\session-contract\dist"
 call :remove_dir "%ROOT%web\dist"
-call :remove_dir "%ROOT%releases"
+rem Preserve deployed release history for rollback.
+call :remove_dir "%ROOT%.turbo"
 call :remove_dir "%ROOT%coverage"
 call :remove_dir "%ROOT%.nyc_output"
 call :remove_dir "%ROOT%core\coverage"
@@ -83,7 +85,7 @@ if "%FAILED%"=="1" (
 )
 
 echo.
-echo Cleaning complete. Runtime data was removed unless --keep-data was supplied.
+echo Cleaning complete. Runtime data is preserved unless --remove-data was supplied.
 exit /b 0
 
 :remove_dir
@@ -111,7 +113,8 @@ if exist "%~1" (
 exit /b 0
 
 :usage
-echo Usage: clean-for-pack.bat [--keep-data]
+echo Usage: clean-for-pack.bat [--keep-data ^| --remove-data]
 echo.
-echo   --keep-data  Preserve core\data runtime data. By default it is removed.
+echo   --keep-data    Preserve core\data runtime data. This is the default.
+echo   --remove-data  Explicitly remove core\data. Runtime and release history are preserved.
 exit /b 0

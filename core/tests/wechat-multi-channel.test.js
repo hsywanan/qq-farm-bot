@@ -7,10 +7,11 @@ const { exchangePCMgrCode, fetchPCMgrBuffer, renewPCMgr, pcBytes, pcInt, decrypt
 const pc = { accountId: '42', loginKey: 'old', clientGuid: 'a'.repeat(32), renewedAt: 1, renewInterval: 0 };
 function mockFetch(t, fn) { const old = global.fetch; global.fetch = fn; t.after(() => { global.fetch = old; }); }
 
-test('only YYB and PCMgr are accepted and old saved YYB credentials remain valid', () => {
+test('supported WeChat channels preserve old credentials and reject unverified providers', () => {
     assert.equal(normalizeLoginChannel(), 'yyb');
-    for (const channel of ['yyb', 'pcmgr']) assert.equal(normalizeLoginChannel(channel), channel);
-    assert.throws(() => normalizeLoginChannel('gameassist'));
+    for (const channel of ['yyb', 'pcmgr', 'gameassist']) assert.equal(normalizeLoginChannel(channel), channel);
+    assert.throws(() => normalizeLoginChannel('unverified-channel'));
+    assert.equal(hasSavedAuthorization({provider:'gameassist',openid:'ga-id',accessToken:'a',refreshToken:'r',gameassist:{provider:'gameassist',openid:'ga-id',accessToken:'a',refreshToken:'r'}}),true);
     assert.equal(hasSavedAuthorization({ provider: 'gameassist', openid: 'removed', accessToken: 'a', refreshToken: 'r' }), false);
     assert.throws(() => normalizeLoginChannel('https://untrusted.invalid'));
     assert.equal(hasSavedAuthorization({ openid: 'old', accessToken: 'a', refreshToken: 'r' }), true);

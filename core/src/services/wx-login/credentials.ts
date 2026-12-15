@@ -1,17 +1,21 @@
+import { gameassistChannel } from './channels/gameassist';
+import type { ChannelCredential } from './channels/types';
+import { CookieJar } from './channels/http';
 import crypto from 'node:crypto';
 import { fetchPCMgrBuffer, renewPCMgr, validatePCMgr } from './pcmgr';
 import type { PCMgrCredentials } from './pcmgr';
 
-export type LoginChannel = 'yyb' | 'pcmgr';
+export type LoginChannel = 'yyb' | 'pcmgr' | 'gameassist';
 export function normalizeLoginChannel(value?: unknown): LoginChannel {
     if (value === undefined || value === '' || value === 'yyb') return 'yyb';
-    if (value === 'pcmgr') return value;
+    if (value === 'pcmgr' || value === 'gameassist') return value;
     throw new Error('不支持的微信授权渠道');
 }
 
 export interface WxCredentials {
     provider?: LoginChannel;
     pcmgr?: PCMgrCredentials;
+    gameassist?: ChannelCredential;
     openid: string;
     accessToken: string;
     refreshToken: string;
@@ -23,6 +27,7 @@ export class WxAuthorizationExpired extends Error {
 
 export function hasSavedAuthorization(c?: WxCredentials): boolean {
     if (!c) return false;
+    if (c.provider === 'gameassist') return !!c.gameassist && c.gameassist.provider === 'gameassist' && c.gameassist.openid === c.openid && !!c.gameassist.accessToken && !!c.gameassist.refreshToken;
     if (c.provider === 'pcmgr') { try { validatePCMgr(c.pcmgr!); return c.openid === `pcmgr:${c.pcmgr!.accountId}`; } catch { return false; } }
     return (!c.provider || c.provider === 'yyb') && !!c.openid && !!c.accessToken && !!c.refreshToken;
 }
@@ -58,7 +63,15 @@ async function signedRequest(endpoint: string, value: unknown, cookies?: WxCrede
     return data;
 }
 
-export async function refreshWxCredentials(credentials: WxCredentials): Promise<WxCredentials> {
+export async function refreshWxCredentials(credentials: WxCredentials, onRotated?: (value: WxCredentials) => Promise<void> | void): Promise<WxCredentials> {
+    if (credentials.provider === 'gameassist') {
+        if (!hasSavedAuthorization(credentials)) throw new WxAuthorizationExpired();
+        const refreshed=await gameassistChannel.refresh!(credentials.gameassist!,{
+            jar:new CookieJar(),state:'',timeoutMs:35000,
+            onRotated: onRotated ? value => onRotated({...credentials,gameassist:value,accessToken:value.accessToken,refreshToken:value.refreshToken}) : undefined,
+        });
+        return {...credentials,gameassist:refreshed,accessToken:refreshed.accessToken,refreshToken:refreshed.refreshToken};
+    }
     if (credentials.provider === 'pcmgr') {
         if (!hasSavedAuthorization(credentials)) throw new WxAuthorizationExpired();
         return { ...credentials, pcmgr: await renewPCMgr(credentials.pcmgr!) };
@@ -74,6 +87,11 @@ export async function refreshWxCredentials(credentials: WxCredentials): Promise<
 }
 
 export async function fetchWxLoginBuffer(credentials: WxCredentials): Promise<string> {
+    if (credentials.provider === 'gameassist') {
+        if (!hasSavedAuthorization(credentials)) throw new WxAuthorizationExpired();
+        const {requestLoginBuffer}=await import('./channels/appstore');
+        return (await requestLoginBuffer(credentials.gameassist!,35000)).loginBuffer;
+    }
     if (credentials.provider === 'pcmgr') {
         if (!hasSavedAuthorization(credentials)) throw new WxAuthorizationExpired();
         return fetchPCMgrBuffer(credentials.pcmgr!);

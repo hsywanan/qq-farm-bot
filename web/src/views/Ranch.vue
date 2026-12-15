@@ -29,7 +29,7 @@ const SECTIONS: Record<Section, Tab[]> = {
     { key: 'animals', label: '我的牧场', icon: 'i-carbon-pet-image-o', panel: RanchAnimalsPanel },
     { key: 'facilities', label: '牧场设施', icon: 'i-carbon-building', panel: RanchFacilitiesPanel },
     { key: 'bag', label: '我的背包', icon: 'i-carbon-box', panel: RanchBagPanel },
-    { key: 'tasks', label: '我的任务', icon: 'i-carbon-task', panel: RanchTaskPanel },
+    { key: 'tasks', label: '每日礼包', icon: 'i-carbon-gift', panel: RanchTaskPanel },
   ],
   illustrated: [
     { key: 'normal', label: '动物图鉴', icon: 'i-carbon-book', panel: RanchBookPanel, props: { kind: 'normal' }, instance: 'book' },

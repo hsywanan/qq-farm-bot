@@ -70,6 +70,17 @@ test('Go defaults: detect on 30s scan then wait 3min; rotate token and restart w
     assert.equal(h.coordinator.status('1').phase, 'online'); assert.deepEqual(h.recovered, ['1']);
     assert.ok(!JSON.stringify(h.coordinator.status('1')).includes('secret'));
 });
+test('manual start obtains fresh Code once without enabling scheduled reconnect', async t => {
+    const h = harness(t);
+    h.coordinator.configure('1', { enabled: false });
+    h.coordinator.startManually('1');
+    h.coordinator.startManually('1');
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(h.starts.length, 1);
+    assert.equal(h.starts[0].code, 'new-code');
+    assert.equal(h.coordinator.status('1').enabled, false);
+    assert.equal(h.coordinator.status('1').attempts, 0);
+});
 test('Go retry timing: after initial delay retry next 30s scans, stop after configured max and clear count', async t => {
     const h = harness(t, { startWorker: () => false });
     h.coordinator.disconnected('1'); await h.ticks(7);
@@ -165,6 +176,15 @@ test('Go fallback uses old code if refresh fails; expired authorization is visib
     assert.equal(h.starts.length, 2); assert.equal(h.coordinator.status('1').attempts, 2);
     assert.deepEqual(h.notices, ['wx_authorization_expired']);
 });
+test('reconnect logs the failed stage without leaking provider response details', async t => {
+    const h = harness(t, { loginBuffer: async () => { throw new Error('private-provider-response'); } });
+    h.coordinator.retryNow('1');
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(h.starts[0].code, 'initial');
+    assert.ok(h.logs.some(log => log.includes('应用宝 获取登录票据失败')));
+    assert.ok(h.logs.every(log => !log.includes('private-provider-response')));
+});
+
 test('config persists per account, is editable and resets count; manual retry is immediate and uncounted', async t => {
     const h = harness(t); h.coordinator.configure('1', { reconnectDelayMin: 1, reconnectMaxAttempts: 7 });
     assert.equal(new WxAuthorizationStore(h.directory).get('1').reconnectMaxAttempts, 7);
@@ -176,6 +196,22 @@ test('config persists per account, is editable and resets count; manual retry is
     assert.equal(h.coordinator.config('1').reconnectDelayMin, 3); assert.equal(h.coordinator.config('1').reconnectMaxAttempts, 3);
     assert.throws(() => h.coordinator.configure('1', { reconnectDelayMin: 1.2 }));
 });
+test('a failed manual retry reports the next scan eligible for the configured delay', async t => {
+    const h = harness(t);
+    h.coordinator.retryNow('1');
+    await new Promise(resolve => setImmediate(resolve));
+    h.offline();
+    h.coordinator.disconnected('1', { source: 'login_rejected' });
+    const next = h.coordinator.status('1').nextAt;
+    assert.equal(next, 1_180_000);
+    await h.ticks(5);
+    assert.equal(h.coordinator.status('1').nextAt, next);
+    assert.equal(h.starts.length, 1);
+    await h.ticks();
+    assert.equal(h.starts.length, 2);
+    assert.equal(h.coordinator.status('1').attempts, 1);
+});
+
 test('Go kicked recovery waits configured delay, including immediate special path when scheduled recovery disabled', async t => {
     const h = harness(t); h.coordinator.disconnected('1', { kicked: true }); await h.ticks(5);
     assert.equal(h.starts.length, 0); await h.ticks(); assert.equal(h.starts.length, 1);
@@ -240,4 +276,23 @@ test('transport failures and rejected authorization are distinct and response se
     await assert.rejects(refreshWxCredentials(credentials), e => !(e instanceof WxAuthorizationExpired) && !e.message.includes('private'));
     global.fetch = async () => new Response(JSON.stringify({ code: -1, msg: 'private token' }));
     await assert.rejects(refreshWxCredentials(credentials), e => e instanceof WxAuthorizationExpired && !e.message.includes('private'));
+});
+
+test('expiry while refreshing authorization prevents issuing a fresh game code', async t => {
+    let active = true;
+    let releaseRefresh;
+    const refresh = new Promise(resolve => { releaseRefresh = resolve; });
+    let ticketRequests = 0;
+    const h = harness(t, {
+        canReconnect: () => active,
+        refresh: () => refresh,
+        loginBuffer: async () => { ticketRequests++; return 'fixture'; },
+    });
+    h.coordinator.retryNow('1');
+    active = false;
+    releaseRefresh(credentials);
+    await new Promise(setImmediate);
+    assert.equal(ticketRequests, 0);
+    assert.equal(h.starts.length, 0);
+    assert.throws(() => h.coordinator.retryNow('1'), /归属用户不可用/);
 });

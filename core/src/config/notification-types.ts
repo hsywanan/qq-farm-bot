@@ -1,4 +1,6 @@
 export interface NotificationTypes {
+    activityDeadline: boolean;
+    dailyReport: boolean;
     offline: boolean;
     mysteryArrival: boolean;
     mysteryPurchase: boolean;
@@ -6,6 +8,7 @@ export interface NotificationTypes {
 
 export interface PushNotification {
     type: keyof NotificationTypes;
+    dedupeKey?: string;
     title: string;
     content: string;
 }
@@ -14,6 +17,8 @@ export interface PushNotification {
 export function normalizeNotificationTypes(input?: Partial<NotificationTypes>): NotificationTypes {
     return {
         offline: input?.offline !== false,
+        activityDeadline: input?.activityDeadline !== false,
+        dailyReport: input?.dailyReport !== false,
         mysteryArrival: input?.mysteryArrival !== false,
         mysteryPurchase: input?.mysteryPurchase !== false,
     };

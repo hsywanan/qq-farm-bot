@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import { NTimePicker } from 'naive-ui/es/time-picker'
 import { storeToRefs } from 'pinia'
 import { computed, ref, watch } from 'vue'
 import api, { getApiErrorMessage } from '@/api'
@@ -8,6 +7,7 @@ import StrategySettingsCard from '@/components/settings/StrategySettingsCard.vue
 import BaseButton from '@/components/ui/BaseButton.vue'
 import BaseInput from '@/components/ui/BaseInput.vue'
 import BaseSwitch from '@/components/ui/BaseSwitch.vue'
+import QuietHoursFields from '@/components/ui/QuietHoursFields.vue'
 import EmptyState from '@/components/ui/EmptyState.vue'
 import { useAccountStore } from '@/stores/account'
 import { useSettingStore } from '@/stores/setting'
@@ -23,6 +23,7 @@ const props = defineProps<{
 const strategyKeys = new Set([
   'ranch_strategy', 'ranch_bag_fallback', 'ranch_coop_animal', 'ranch_shed_animal',
   'ranch_coop_cub_priority', 'ranch_shed_cub_priority',
+  'ranch_coop_rotation', 'ranch_shed_rotation',
   'ranch_check_min_seconds', 'ranch_check_max_seconds',
   'ranch_friend_check_min_seconds', 'ranch_friend_check_max_seconds',
   'ranch_quiet_enabled', 'ranch_quiet_start', 'ranch_quiet_end', 'ranch_quiet_continue_own',
@@ -53,7 +54,8 @@ const error = ref('')
 const ready = computed(() => !!currentAccountId.value && loadedAccountId.value === currentAccountId.value)
 const needsAnimalOptions = computed(() => {
   const auto = model.value.automation
-  return props.panel === 'strategy' && (auto?.ranch_strategy === 'preferred' || (auto?.ranch_strategy === 'bag_priority' && auto.ranch_bag_fallback === 'preferred'))
+  const strategy = auto?.ranch_strategy === 'bag_priority' ? auto.ranch_bag_fallback : auto?.ranch_strategy
+  return props.panel === 'strategy' && (strategy === 'preferred' || strategy === 'rotation')
 })
 const waitingForAnimalOptions = computed(() => needsAnimalOptions.value && !ranchAnimalOptions.value.length)
 
@@ -193,16 +195,14 @@ async function save() {
           </StrategySettingsCard>
 
           <StrategySettingsCard title="静默时段" icon="i-carbon-moon" tone="violet">
-            <BaseSwitch v-model="model.automation.ranch_quiet_enabled" label="启用静默时段" />
-            <template v-if="model.automation.ranch_quiet_enabled">
-              <div class="flex flex-wrap items-center gap-2">
-                <NTimePicker v-model:formatted-value="model.automation.ranch_quiet_start" aria-label="静默开始时间" class="w-28" format="HH:mm" value-format="HH:mm" size="small" :clearable="false" />
-                <span class="text-xs text-gray-500">至</span>
-                <NTimePicker v-model:formatted-value="model.automation.ranch_quiet_end" aria-label="静默结束时间" class="w-28" format="HH:mm" value-format="HH:mm" size="small" :clearable="false" />
-              </div>
-              <BaseSwitch v-model="model.automation.ranch_quiet_continue_own" label="静默时继续自家巡查" />
-              <p class="text-xs text-gray-500">静默时暂停好友巡查。起止时间相同表示全天静默，以面板系统时区为准。</p>
-            </template>
+            <BaseSwitch v-model="model.automation.ranch_quiet_enabled" framed label="启用静默时段" />
+            <QuietHoursFields
+              v-model:start="model.automation.ranch_quiet_start"
+              v-model:end="model.automation.ranch_quiet_end"
+              :disabled="!model.automation.ranch_quiet_enabled"
+            />
+            <BaseSwitch v-model="model.automation.ranch_quiet_continue_own" framed label="静默时继续自家巡查" :disabled="!model.automation.ranch_quiet_enabled" />
+            <p class="text-xs text-gray-500">静默时暂停好友巡查。起止时间相同表示全天静默，以面板系统时区为准。</p>
           </StrategySettingsCard>
 
           <StrategySettingsCard title="操作延迟" icon="i-carbon-timer" tone="amber">

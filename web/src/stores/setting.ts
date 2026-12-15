@@ -11,6 +11,7 @@ export interface AutomationConfig {
   ranch_upgrade?: boolean
   ranch_activate_shed?: boolean
   ranch_sell?: boolean
+  ranch_prefer_giant_cubs?: boolean
   ranch_market_organic?: boolean
   ranch_market_organic_poop?: boolean
   ranch_market_organic_pinecone?: boolean
@@ -47,17 +48,40 @@ export interface AutomationConfig {
   ranch_bag_fallback?: string
   ranch_coop_animal?: number
   ranch_shed_animal?: number
+  ranch_coop_rotation?: number[]
+  ranch_shed_rotation?: number[]
   ranch_coop_cub_priority?: number[]
   ranch_shed_cub_priority?: number[]
   farm?: boolean
   farm_harvest_tiangong?: boolean
   farm_push?: boolean
+  farm_keep_activity_seeds?: boolean
+  farm_activity_seed_deadline?: boolean
+  farm_growth_task_planting?: boolean
+  farm_auto_illustrated?: boolean
+  solar_auto_claim?: boolean;
+  solar_auto_answer?: boolean;
+  activity_deadline_notify?: boolean;
+  daily_report?: boolean;
+  daily_report_hour?: number;
+  farm_auto_collection_rewards?: boolean
+  pet_maturity_guard?: boolean
+  pet_guard_dog_id?: number
+  pet_guard_lead_seconds?: number
+  pet_auto_feed?: boolean
+  pet_feed_keep_days?: number
+  pet_guard_max_seconds?: number
+  pet_guard_recall_seconds?: number
+  pet_auto_buy_food?: boolean
+  pet_buy_food_min_count?: number
+  pet_buy_food_count?: number
+  pet_buy_food_item_id?: number
   land_upgrade?: boolean
-  friend?: boolean
   friend_auto_accept?: boolean
   task?: boolean
   maple_auto_share?: boolean
   sell?: boolean
+  sell_gold_fruits?: boolean
   fertilizer?: string
   fertilizer_multi_season?: boolean
   fertilizer_land_types?: string[]
@@ -66,6 +90,7 @@ export interface AutomationConfig {
   friend_help?: boolean
   friend_bad?: boolean
   friend_help_exp_limit?: boolean
+  friend_help_protect_dog_only?: boolean
   friend_help_protect_dog_ignore_exp_limit?: boolean
   fertilizer_gift?: boolean
   fertilizer_buy_organic?: boolean
@@ -87,6 +112,9 @@ export interface IntervalsConfig {
   farmMin?: number
   farmMax?: number
   friendMin?: number
+  protectDogHelpMin?: number
+  protectDogHelpMax?: number
+  protectDogHelpSeconds?: number
   friendMax?: number
   helpMin?: number
   helpMax?: number
@@ -314,6 +342,7 @@ export interface SettingsState {
   fertilizerBuyNormalThresholdHours: number
   fertilizerBuyCheckIntervalMinutes: number
   emailClaimHour: number
+  automationPausedUntil: number
   autoAcceptFriendMinLevel: number
   autoAcceptRequireOwnLevel: boolean
   autoAcceptHarvestStealEnabled: boolean
@@ -340,6 +369,7 @@ type SaveableSettingsKey
     | 'fertilizerBuyNormalThresholdHours'
     | 'fertilizerBuyCheckIntervalMinutes'
     | 'emailClaimHour'
+    | 'automationPausedUntil'
     | 'autoAcceptFriendMinLevel'
     | 'autoAcceptRequireOwnLevel'
     | 'autoAcceptHarvestStealEnabled'
@@ -367,6 +397,7 @@ const SAVEABLE_SETTINGS_KEYS: SaveableSettingsKey[] = [
   'fertilizerBuyNormalThresholdHours',
   'fertilizerBuyCheckIntervalMinutes',
   'emailClaimHour',
+  'automationPausedUntil',
   'autoAcceptFriendMinLevel',
   'autoAcceptRequireOwnLevel',
   'autoAcceptHarvestStealEnabled',
@@ -396,6 +427,7 @@ function createDefaultSettings(): SettingsState {
     fertilizerBuyNormalThresholdHours: 10,
     fertilizerBuyCheckIntervalMinutes: 30,
     emailClaimHour: 10,
+    automationPausedUntil: 0,
     autoAcceptFriendMinLevel: 0,
     autoAcceptRequireOwnLevel: false,
     autoAcceptHarvestStealEnabled: true,
@@ -456,6 +488,7 @@ export const useSettingStore = defineStore('setting', () => {
       fertilizerBuyNormalThresholdHours: data.fertilizerBuyNormalThresholdHours ?? defaults.fertilizerBuyNormalThresholdHours,
       fertilizerBuyCheckIntervalMinutes: data.fertilizerBuyCheckIntervalMinutes ?? defaults.fertilizerBuyCheckIntervalMinutes,
       emailClaimHour: data.emailClaimHour ?? defaults.emailClaimHour,
+      automationPausedUntil: data.automationPausedUntil ?? defaults.automationPausedUntil,
       autoAcceptFriendMinLevel: data.autoAcceptFriendMinLevel ?? defaults.autoAcceptFriendMinLevel,
       autoAcceptRequireOwnLevel: data.autoAcceptRequireOwnLevel ?? defaults.autoAcceptRequireOwnLevel,
       autoAcceptHarvestStealEnabled: data.autoAcceptHarvestStealEnabled ?? defaults.autoAcceptHarvestStealEnabled,

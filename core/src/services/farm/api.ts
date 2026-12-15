@@ -6,6 +6,7 @@ export {};
 const protobuf = require('protobufjs');
 const { sendMsgAsync, getUserState, networkEvents } = require('../../utils/network');
 const { types } = require('../../utils/proto');
+const { recordAccountReceipt } = require('../account-ledger');
 const { toLong, toNum, sleep, randomDelay, log, logWarn } = require('../../utils/utils');
 
 // 操作限制更新回调 (由 friend.js 设置)
@@ -214,12 +215,22 @@ async function fertilizeOrganicLoop(landIds: number[] | any[], propagateErrors: 
     return successCount;
 }
 
+function getLivingPlantRemovalRemaining(limits: any[]): number | null {
+    const entry = limits?.find(limit => toNum(limit.id) === 10019);
+    const total = toNum(entry?.day_times_lt);
+    const used = toNum(entry?.day_times);
+    return Number.isSafeInteger(total) && total > 0 && Number.isSafeInteger(used) && used >= 0
+        ? Math.max(0, total - used) : null;
+}
+
 async function removePlant(landIds: number[]): Promise<any> {
     const body = types.RemovePlantRequest.encode(types.RemovePlantRequest.create({
         land_ids: landIds.map(id => toLong(id)),
     })).finish();
     const { body: replyBody } = await sendMsgAsync('gamepb.plantpb.PlantService', 'RemovePlant', body);
-    return decodeChangedLands(types.RemovePlantReply, replyBody);
+    const reply = decodeChangedLands(types.RemovePlantReply, replyBody);
+    if (reply.operation_limits?.length) onOperationLimitsUpdate?.(reply.operation_limits);
+    return reply;
 }
 
 async function upgradeLand(landId: number): Promise<any> {
@@ -256,7 +267,9 @@ async function buyGoods(goodsId: number, num: number, price: number): Promise<an
         price: toLong(price),
     })).finish();
     const { body: replyBody } = await sendMsgAsync('gamepb.shoppb.ShopService', 'BuyGoods', body);
-    return types.BuyGoodsReply.decode(replyBody);
+    const reply = types.BuyGoodsReply.decode(replyBody);
+    recordAccountReceipt('商店购买', reply.get_items, reply.cost_items);
+    return reply;
 }
 
 // ============ 变异图鉴 ============
@@ -296,6 +309,7 @@ module.exports = {
     isSkippableFertilizeLandError,
     fertilizeOrganicLoop,
     removePlant,
+    getLivingPlantRemovalRemaining,
     upgradeLand,
     unlockLand,
     getShopInfo,

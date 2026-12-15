@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { NSelect } from 'naive-ui/es/select'
-import { computed, useAttrs } from 'vue'
+import { computed, useAttrs, useId } from 'vue'
 
 defineOptions({ inheritAttrs: false })
 
@@ -18,6 +18,7 @@ const emit = defineEmits<{
 }>()
 
 const attrs = useAttrs()
+const labelId = useId()
 const model = defineModel<string | number>()
 const selectValue = computed(() => model.value ?? null)
 
@@ -31,11 +32,12 @@ function updateValue(value: string | number | null) {
 
 <template>
   <div class="base-field">
-    <label v-if="label" class="base-field__label">
+    <label v-if="label" :id="labelId" class="base-field__label">
       {{ label }}
     </label>
     <NSelect
       v-bind="attrs"
+      :aria-labelledby="label ? labelId : undefined"
       :value="selectValue"
       :options="options || []"
       :disabled="disabled"

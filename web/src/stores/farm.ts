@@ -390,10 +390,11 @@ export const useFarmStore = defineStore('farm', () => {
     }
   }
 
-  async function operate(accountId: string, opType: string, landId: number | null = null) {
+  async function operate(accountId: string, opType: string, landId: number | null = null, landIds?: number[]) {
     if (!accountId)
       return false
-    const res = await api.post('/api/farm/operate', { opType, landId }, {
+    // Still-running backends forward only landId for farm operations.
+    const res = await api.post('/api/farm/operate', { opType, landId: opType === 'remove' ? landIds : landId, landIds }, {
       headers: { 'x-account-id': accountId },
     })
     if (!res.data?.ok) {

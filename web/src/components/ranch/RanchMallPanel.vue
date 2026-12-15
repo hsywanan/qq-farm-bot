@@ -55,6 +55,7 @@ interface RanchGood {
   price: RanchItem & { balance?: string | null }
   available: boolean
   free?: boolean
+  adRequired?: boolean
   maxCount?: number
   remaining?: number | null
   requiredLevel?: string | null
@@ -107,7 +108,9 @@ function unavailableReason(good: RanchGood) {
   if (good.available)
     return ''
   if (good.remaining === 0)
-    return '已售罄'
+    return good.adRequired ? '今日次数已用完' : '已售罄'
+  if (good.adRequired)
+    return '请在游戏内观看广告领取'
   if (good.requiredLevel && Number(state.value?.level) < Number(good.requiredLevel))
     return `需牧场 ${good.requiredLevel} 级`
   if (props.tab === 'market' && !state.value?.market?.present)
@@ -224,7 +227,8 @@ function priceCaption(good: RanchGood | null) {
           </div>
           <div class="goods-card__buy">
             <div class="goods-price">
-              <strong v-if="good.free" class="goods-price__free">免费</strong>
+              <strong v-if="good.adRequired" class="goods-price__free">广告福利</strong>
+              <strong v-else-if="good.free" class="goods-price__free">免费</strong>
               <template v-else>
                 <CommerceItemImage :src="good.price.image" :alt="good.price.name" size="sm" />
                 <strong :title="good.price.name">{{ formatCount(good.price.count) }}</strong>
@@ -237,7 +241,7 @@ function priceCaption(good: RanchGood | null) {
               :disabled="disabled || !good.available || maxCount(good) < 1"
               @click="buy(good)"
             >
-              {{ good.free ? '领取' : VERB[tab] }}
+              {{ good.adRequired ? '游戏内领取' : good.free ? '领取' : VERB[tab] }}
             </NButton>
           </div>
         </article>

@@ -60,7 +60,104 @@ async function loadProto(): Promise<void> {
         getResourcePath('proto', 'mutantpb.proto'),
         getResourcePath('proto', 'miscpb.proto'),
         getResourcePath('proto', 'achievepb.proto'),
+        getResourcePath('proto', 'travelpb.proto'),
+        getResourcePath('proto', 'cardbookpb.proto'),
+        getResourcePath('proto', 'closefriendpb.proto'),
+        getResourcePath('proto', 'iaapb.proto'),
     ], { keepCase: true });
+
+    // 宠物旅行（字段号由抓包反解，见 docs/travel-protocols.md）
+    for (const name of [
+        'TravelData',
+        'GetTravelInfoReply',
+        'GetTravelRedDotReply',
+        'ClaimInitialItemReply',
+        'GetMapRequest',
+        'GetMapReply',
+        'GetDiariesRequest',
+        'GetDiariesReply',
+        'ListSentInvitesReply',
+        'ListReceivedInvitesReply',
+        'TravelReceivedInvite',
+        'PlaceItemRequest',
+        'PlaceItemReply',
+        'SendInviteRequest',
+        'SendInviteReply',
+        'GrowthFundOperateRequest',
+        'ClaimLetterRequest',
+        'ClaimLetterReply',
+        'ClaimSettleRequest',
+        'ClaimSettleReply',
+    ]) {
+        types[`Travel${name}`] = root.lookupType(`gamepb.travelpb.${name}`);
+    }
+    // 明信片卡册（CardBookService）
+    for (const name of [
+        'GetCardBookRequest',
+        'GetCardBookReply',
+        'GetDailyQuotaRequest',
+        'GetDailyQuotaReply',
+        'GetFriendCardCountsRequest',
+        'GetFriendCardCountsReply',
+        'UnlockCardByFragmentRequest',
+        'UnlockCardByFragmentReply',
+    ]) {
+        types[`CardBook${name}`] = root.lookupType(`gamepb.cardbookpb.${name}`);
+    }
+
+    // 密友（CloseFriendService）：关系、申请、候选、互助记录、每周额度与写操作。
+    types.FarmSocialEvent = root.lookupType('gamepb.plantpb.FarmSocialEvent');
+    for (const name of [
+        'CheckIntimacyWeeklyLimitRequest',
+        'CheckIntimacyWeeklyLimitReply',
+        'CloseFriendStats',
+        'CloseFriend',
+        'GetCloseFriendsRequest',
+        'GetCloseFriendsReply',
+        'CloseFriendApplication',
+        'GetCloseFriendApplicationsRequest',
+        'GetCloseFriendApplicationsReply',
+        'CloseFriendCandidate',
+        'GetCloseFriendCandidatesRequest',
+        'GetCloseFriendCandidatesReply',
+        'CloseFriendRelationState',
+        'CloseFriendBrief',
+        'CloseFriendInteraction',
+        'GetCloseFriendInteractionsRequest',
+        'GetCloseFriendInteractionsReply',
+        'CloseFriendIntimacyChangeNotify',
+        'ApplyCloseFriendRequest',
+        'ApplyCloseFriendReply',
+        'AcceptCloseFriendRequest',
+        'AcceptCloseFriendReply',
+        'RejectCloseFriendRequest',
+        'RejectCloseFriendReply',
+        'DissolveCloseFriendRequest',
+        'DissolveCloseFriendReply',
+        'CloseFriendResult',
+        'ClaimCloseFriendRewardRequest',
+        'ClaimCloseFriendRewardReply',
+        'SetCloseFriendRemarkRequest',
+        'SetCloseFriendRemarkReply',
+        'MarkCloseFriendApplicationsViewedRequest',
+        'MarkCloseFriendApplicationsViewedReply',
+        'MarkCloseFriendCandidatesViewedRequest',
+        'MarkCloseFriendCandidatesViewedReply',
+        'MarkCloseFriendInteractionsViewedRequest',
+        'MarkCloseFriendInteractionsViewedReply',
+    ]) {
+        types[name] = root.lookupType(`gamepb.closefriendpb.${name}`);
+    }
+
+    for (const name of [
+        'RefreshShopInfoRequest', 'RefreshShopInfoReply', 'RefreshShopBuyRequest', 'RefreshShopBuyReply',
+        'RefreshShopRefreshedNotify',
+    ]) {
+        types[name] = root.lookupType(`gamepb.shoppb.${name}`);
+    }
+    for (const name of ['RequestAdRequest', 'RequestAdReply', 'ReportAdRequest', 'ReportAdReply']) {
+        types[name] = root.lookupType(`gamepb.iaapb.${name}`);
+    }
 
     // 网关
     types.GateMessage = root.lookupType('gatepb.Message');

@@ -1,3 +1,4 @@
+import { mountTravelActivityRoutes } from './travel-routes';
 import type { Application } from 'express';
 import type { AdminContext } from '../context';
 import { mountCharityActivityRoutes } from './charity-routes';
@@ -18,6 +19,7 @@ function mountActivityCenterRoutes(app: Application, ctx: AdminContext): void {
     mountCharityActivityRoutes(routes);
     mountWeatherActivityRoutes(routes);
     mountPetDiaryRoutes(routes);
+    mountTravelActivityRoutes(routes);
 }
 
 module.exports = { mountActivityCenterRoutes };

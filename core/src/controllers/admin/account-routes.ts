@@ -1,9 +1,16 @@
 import type { Application, Request, Response } from 'express';
 import type { OfflineReminderChannel } from '../../types/config';
 import type { AdminContext } from './context';
+import { exportStrategyTemplate, readStrategyTemplate } from '../../config/strategy-template';
+import { ADMIN_OWNER_ID } from '../../models/panel-users';
+import { getPanelUserSession } from './panel-user-sessions';
 import { scanStore } from '../../services/yyb-scan-store';
 import { normalizePushChannel, readPushChannels, singlePushChannel } from '../../config/push-channels';
 export {};
+
+function publicAccount({ code: _code, ownerId: _ownerId, ...account }: { code?: string; [key: string]: any }) {
+    return account;
+}
 
 /**
  * Account CRUD routes, account-logs, logs, and settings routes.
@@ -17,11 +24,17 @@ const { updateRuntimeConfig, getRuntimeConfig, getDefaultSystemConfig, getDevice
 
 const {
     getAccId,
-    getAccountIds,
+    getOwnedAccounts,
+    panelActorId,
+    userOwnsAccount,
     handleApiError,
     getAccountList,
     resolveAccId,
 } = require('./middleware');
+
+function publicOwnedAccounts(accounts: any[], req: Request) {
+    return accounts.filter(account => (account.ownerId || ADMIN_OWNER_ID) === panelActorId(req)).map(publicAccount);
+}
 
 function mountAccountRoutes(app: Application, ctx: AdminContext): void {
 
@@ -29,9 +42,66 @@ function mountAccountRoutes(app: Application, ctx: AdminContext): void {
     app.get('/api/accounts', (req: Request, res: Response) => {
         try {
             const data = ctx.provider.getAccounts();
-            res.json({ ok: true, data });
+            const user = (req as any).panelUser;
+            const accountsWithSource = publicOwnedAccounts(data.accounts || [], req).map((account: any) => ({
+                ...account,
+                loginSource: account.yybScan?.available ? account.yybScan.authorizationChannel : account.platform === 'wx' ? 'code' : undefined,
+            }));
+            if (user) {
+                const accounts = accountsWithSource
+                    .map(({ id, name, platform, avatar, nick, running, loginSource }: any) => ({ id, name, platform, avatar, nick, running, loginSource }));
+                return res.json({ ok: true, data: { accounts } });
+            }
+            res.json({ ok: true, data: { accounts: accountsWithSource } });
         } catch (e: any) {
             handleApiError(res, e);
+        }
+    });
+
+    app.post('/api/accounts/batch', async (req: Request, res: Response) => {
+        try {
+            const { action, accountIds } = req.body || {};
+            if ((action !== 'start' && action !== 'stop') || !Array.isArray(accountIds)
+                || accountIds.length < 1 || accountIds.length > 50
+                || accountIds.some(id => typeof id !== 'string' || !id || id.trim() !== id)) {
+                return res.status(400).json({ ok: false, error: '请选择操作及 1–50 个账号' });
+            }
+            const ids = [...new Set<string>(accountIds)];
+            const user = (req as any).panelUser;
+            const token = String(req.headers['x-admin-token'] || '');
+            const visible = () => getOwnedAccounts(ctx, req);
+            const initial = new Map(visible().map(account => [String(account.id), account.createdAt]));
+            if (ids.some(id => !initial.has(id))) {
+                return res.status(403).json({ ok: false, error: '所选账号不存在或无权操作' });
+            }
+
+            const results = [];
+            for (const accountId of ids) {
+                const tokenValid = user ? getPanelUserSession(token)?.id === user.id : ctx.tokens.has(token);
+                const account = visible().find(account => String(account.id) === accountId);
+                if (!tokenValid || !account || account.createdAt !== initial.get(accountId)) {
+                    results.push({ accountId, status: 'failed', error: '账号归属或会话已变更' });
+                    continue;
+                }
+                if (action === 'start' && (account.running || account.yybScan?.pending)) {
+                    results.push({ accountId, status: 'unchanged' });
+                    continue;
+                }
+
+                try {
+                    const accepted = action === 'start'
+                        ? await ctx.provider.startAccount(accountId, true)
+                        : await ctx.provider.stopAccount(accountId);
+                    results.push(accepted
+                        ? { accountId, status: 'accepted' }
+                        : { accountId, status: 'failed', error: '未能执行操作，请刷新账号状态' });
+                } catch (error) {
+                    results.push({ accountId, status: 'failed', error: String((error as Error)?.message || '操作失败') });
+                }
+            }
+            return res.json({ ok: true, data: results });
+        } catch (error) {
+            return handleApiError(res, error);
         }
     });
 
@@ -40,8 +110,11 @@ function mountAccountRoutes(app: Application, ctx: AdminContext): void {
         try {
             const body = (req.body && typeof req.body === 'object') ? req.body : {};
             const rawRef = body.id || body.accountId || body.uin || req.headers['x-account-id'];
-            const accountList = getAccountList(ctx);
-            const target = findAccountByRef(accountList, rawRef);
+            const accountList = getOwnedAccounts(ctx, req);
+            const user = (req as any).panelUser;
+            const target = user
+                ? accountList.find((account: any) => account.ownerId === user.id && String(account.id) === String(rawRef || ''))
+                : findAccountByRef(accountList, rawRef);
             if (!target || !target.id) {
                 return res.status(404).json({ ok: false, error: 'Account not found' });
             }
@@ -52,14 +125,14 @@ function mountAccountRoutes(app: Application, ctx: AdminContext): void {
             }
 
             const accountId = String(target.id);
-            const data = addOrUpdateAccount({ id: accountId, name: remark });
+            addOrUpdateAccount({ id: accountId, name: remark });
             if (ctx.provider && typeof ctx.provider.setRuntimeAccountName === 'function') {
                 ctx.provider.setRuntimeAccountName(accountId, remark);
             }
             if (ctx.provider && ctx.provider.addAccountLog) {
                 ctx.provider.addAccountLog('update', `更新账号备注: ${remark}`, accountId, remark);
             }
-            res.json({ ok: true, data });
+            res.json({ ok: true, data: { id: accountId, name: remark } });
         } catch (e: any) {
             handleApiError(res, e);
         }
@@ -73,7 +146,7 @@ function mountAccountRoutes(app: Application, ctx: AdminContext): void {
             if (!requestedName) {
                 return res.status(400).json({ ok: false, error: '账号备注不能为空' });
             }
-            const visibleAccounts = getAccountList(ctx);
+            const visibleAccounts = getOwnedAccounts(ctx, req);
             const remarkMatchedAccount = !body.id && requestedName
                 ? visibleAccounts.find((account: any) => String(account.name || '').trim() === requestedName)
                 : null;
@@ -82,10 +155,16 @@ function mountAccountRoutes(app: Application, ctx: AdminContext): void {
             const isUpdate = !!updateRef;
 
             const resolvedUpdateId = isUpdate ? resolveAccId(ctx, updateRef) : '';
+            if (isUpdate && !userOwnsAccount(ctx, panelActorId(req), resolvedUpdateId)) {
+                return res.status(404).json({ ok: false, error: 'Account not found' });
+            }
             const payload = isUpdate ? { ...body, id: resolvedUpdateId || String(updateRef) } : body;
-            let wasRunning = false;
-            if (isUpdate && ctx.provider.isAccountRunning) {
-                wasRunning = ctx.provider.isAccountRunning(payload.id);
+            const wasRunning = isUpdate && ctx.provider.isAccountRunning?.(payload.id);
+            const previous = isUpdate ? visibleAccounts.find((account: any) => String(account.id) === payload.id) : null;
+            const code = typeof payload.code === 'string' ? payload.code.trim() : '';
+            const hasNewCode = !!code && code !== String(previous?.code || '').trim();
+            if (previous && code && !hasNewCode) {
+                return res.status(400).json({ ok: false, error: '登录 Code 已使用，请重新获取' });
             }
 
             // 检查是否仅修改了备注信息
@@ -103,7 +182,8 @@ function mountAccountRoutes(app: Application, ctx: AdminContext): void {
                 }
             }
 
-            const data = addOrUpdateAccount(payload);
+            const { gameGid: _verifiedIdentity, pendingWxIdentity: _pendingIdentity, ...editable } = payload;
+            const data = addOrUpdateAccount(editable);
             if (isUpdate && scanStore.get(String(payload.id)) && !scanStore.matches(String(payload.id), data.accounts.find((a: any) => a.id === String(payload.id)))) scanStore.remove(String(payload.id));
             if (ctx.provider.addAccountLog) {
                 const accountId = isUpdate ? String(payload.id) : String((data.accounts.at(-1) || {}).id || '');
@@ -121,14 +201,13 @@ function mountAccountRoutes(app: Application, ctx: AdminContext): void {
             if (!isUpdate) {
                 const newAcc = data.accounts.at(-1);
                 if (newAcc) await ctx.provider.startAccount(newAcc.id);
-            } else if (isRemarkRelogin) {
-                // Adding with an existing remark is a relogin operation, including for stopped accounts.
-                await ctx.provider.restartAccount(payload.id);
+            } else if (previous && !wasRunning && hasNewCode) {
+                await ctx.provider.startAccount(payload.id);
             } else if (wasRunning && !onlyRemarkChanged) {
                 // 如果是更新，且之前在运行，且不是仅修改备注，则重启
                 await ctx.provider.restartAccount(payload.id);
             }
-            res.json({ ok: true, data });
+            res.json({ ok: true, data: { accounts: publicOwnedAccounts(data.accounts, req) } });
         } catch (e: any) {
             handleApiError(res, e);
         }
@@ -136,17 +215,19 @@ function mountAccountRoutes(app: Application, ctx: AdminContext): void {
 
     app.delete('/api/accounts/:id', async (req: Request, res: Response) => {
         try {
-            const resolvedId = resolveAccId(ctx, req.params.id) || String(req.params.id || '');
+            const resolvedId = resolveAccId(ctx, req.params.id);
+            if (!userOwnsAccount(ctx, panelActorId(req), resolvedId)) {
+                return res.status(404).json({ ok: false, error: 'Account not found' });
+            }
 
-            const before = ctx.provider.getAccounts();
-            const target = findAccountByRef(before.accounts || [], req.params.id);
+            const target = getOwnedAccounts(ctx, req).find((entry: any) => String(entry.id) === resolvedId);
             await ctx.provider.stopAccount(resolvedId);
             const data = deleteAccount(resolvedId);
             scanStore.remove(resolvedId);
             if (ctx.provider.addAccountLog) {
                 ctx.provider.addAccountLog('delete', `删除账号: ${(target && target.name) || req.params.id}`, resolvedId, target ? target.name : '');
             }
-            res.json({ ok: true, data });
+            res.json({ ok: true, data: { accounts: publicOwnedAccounts(data.accounts, req) } });
         } catch (e: any) {
             handleApiError(res, e);
         }
@@ -155,9 +236,13 @@ function mountAccountRoutes(app: Application, ctx: AdminContext): void {
     // API: 账号日志
     app.get('/api/account-logs', (req: Request, res: Response) => {
         try {
-            const limit = Number.parseInt(req.query.limit as string) || 100;
+            const user = (req as any).panelUser;
+            const requestedLimit = Number.parseInt(req.query.limit as string) || 100;
+            const limit = user ? Math.max(1, Math.min(requestedLimit, 100)) : requestedLimit;
             let list: any[] = ctx.provider.getAccountLogs ? ctx.provider.getAccountLogs(limit) : [];
             if (!Array.isArray(list)) list = [];
+            const ownedIds = new Set(getOwnedAccounts(ctx, req).map((entry: any) => String(entry.id)));
+            list = list.filter(entry => ownedIds.has(String(entry?.accountId || '')));
 
             // 与当前 web 前端保持一致：直接返回数组
             res.json(list);
@@ -170,9 +255,12 @@ function mountAccountRoutes(app: Application, ctx: AdminContext): void {
     app.get('/api/logs', (req: Request, res: Response) => {
         const queryAccountIdRaw = (req.query.accountId || '').toString().trim();
         const id = queryAccountIdRaw ? (queryAccountIdRaw === 'all' ? '' : resolveAccId(ctx, queryAccountIdRaw)) : getAccId(ctx, req);
-        // 如果没有指定账号ID，获取所有账号的日志
+        if (id && !userOwnsAccount(ctx, panelActorId(req), id)) {
+            return res.status(403).json({ ok: false, error: '无权访问此账号' });
+        }
+        // 如果没有指定账号ID，获取当前用户的账号日志
         if (!id) {
-            const accountIds = getAccountIds(ctx);
+            const accountIds = getOwnedAccounts(ctx, req).map((account: any) => String(account.id));
             const allLogs: any[] = [];
             const options = {
                 limit: Number.parseInt(req.query.limit as string) || 100,
@@ -228,12 +316,6 @@ function mountAccountRoutes(app: Application, ctx: AdminContext): void {
                     accountId: id,
                     logs: Array.isArray(accountLogs) ? accountLogs : [],
                 });
-
-                const allLogs = ctx.provider.getLogs('', { limit: 100 });
-                ctx.io.to('account:all').emit('logs:snapshot', {
-                    accountId: 'all',
-                    logs: Array.isArray(allLogs) ? allLogs : [],
-                });
             }
 
             res.json({ ok: true, data });
@@ -265,6 +347,55 @@ function mountAccountRoutes(app: Application, ctx: AdminContext): void {
             });
         } catch (e: any) {
             handleApiError(res, e);
+        }
+    });
+
+    app.get('/api/settings/strategy-template', (req: Request, res: Response) => {
+        try {
+            const id = getAccId(ctx, req);
+            if (!id || !getAccountList(ctx).some((account: any) => account.id === id)) {
+                return res.status(404).json({ ok: false, error: '游戏账号不存在' });
+            }
+            return res.json({ ok: true, data: exportStrategyTemplate(store.getConfigSnapshot(id)) });
+        } catch (error) {
+            return handleApiError(res, error);
+        }
+    });
+
+    app.post('/api/settings/strategy-template/apply', async (req: Request, res: Response) => {
+        try {
+            const settings = readStrategyTemplate(req.body?.template);
+            const input = req.body?.accountIds;
+            if (!settings || !Array.isArray(input) || input.length < 1 || input.length > 50
+                || input.some(id => typeof id !== 'string' || !id || id.trim() !== id)) {
+                return res.status(400).json({ ok: false, error: '请选择有效模板及 1–50 个账号' });
+            }
+            const ids = [...new Set<string>(input)];
+            const user = (req as any).panelUser;
+            const token = String(req.headers['x-admin-token'] || '');
+            const allowedAccounts = () => getOwnedAccounts(ctx, req);
+            const initial = new Map<string, number>(allowedAccounts().map((account: any) => [account.id, account.createdAt]));
+            if (ids.some(id => !initial.has(id))) {
+                return res.status(403).json({ ok: false, error: '所选账号不存在或无权修改' });
+            }
+            const results = [];
+            for (const id of ids) {
+                const sessionValid = user ? getPanelUserSession(token)?.id === user.id : ctx.tokens.has(token);
+                const account = allowedAccounts().find((entry: any) => entry.id === id);
+                if (!sessionValid || !account || account.createdAt !== initial.get(id)) {
+                    results.push({ accountId: id, status: 'failed', error: '账号归属或会话已变更' });
+                    continue;
+                }
+                try {
+                    const saved = await ctx.provider.saveSettings(id, settings);
+                    results.push({ accountId: id, status: saved.status === 'unconfirmed' ? 'unconfirmed' : 'saved' });
+                } catch (error: any) {
+                    results.push({ accountId: id, status: 'failed', error: String(error?.message || '保存策略失败') });
+                }
+            }
+            return res.json({ ok: true, data: results });
+        } catch (error) {
+            return handleApiError(res, error);
         }
     });
 
@@ -391,8 +522,9 @@ function mountAccountRoutes(app: Application, ctx: AdminContext): void {
             const autoAcceptHarvestStealHarvest = id && (typeof store.getAutoAcceptHarvestStealHarvest === 'function') ? store.getAutoAcceptHarvestStealHarvest(id) : 8;
             const autoAcceptHarvestStealSteal = id && (typeof store.getAutoAcceptHarvestStealSteal === 'function') ? store.getAutoAcceptHarvestStealSteal(id) : 1;
             const ui = store.getUI();
-            const offlineReminder = store.getOfflineReminder();
-            res.json({ ok: true, data: { intervals, strategy, preferredSeed, friendQuietHours, automation, stealDelaySeconds, plantOrderRandom, plantDelaySeconds, fertilizerBuyOrganicCount, fertilizerBuyOrganicThresholdHours, fertilizerBuyNormalCount, fertilizerBuyNormalThresholdHours, fertilizerBuyCheckIntervalMinutes, bagSeedPriority, bagSeedMultiLandReservationEnabled, bagSeedLandTypes, bagSeedFallbackStrategy, autoAcceptFriendMinLevel, autoAcceptRequireOwnLevel, autoAcceptHarvestStealEnabled, autoAcceptHarvestStealHarvest, autoAcceptHarvestStealSteal, ui, offlineReminder } });
+            const offlineReminder = (req as any).panelUser ? undefined : store.getOfflineReminder();
+            const automationPausedUntil = id ? store.getConfigSnapshot?.(id)?.automationPausedUntil ?? 0 : 0;
+            res.json({ ok: true, data: { intervals, strategy, preferredSeed, friendQuietHours, automation, automationPausedUntil, stealDelaySeconds, plantOrderRandom, plantDelaySeconds, fertilizerBuyOrganicCount, fertilizerBuyOrganicThresholdHours, fertilizerBuyNormalCount, fertilizerBuyNormalThresholdHours, fertilizerBuyCheckIntervalMinutes, bagSeedPriority, bagSeedMultiLandReservationEnabled, bagSeedLandTypes, bagSeedFallbackStrategy, autoAcceptFriendMinLevel, autoAcceptRequireOwnLevel, autoAcceptHarvestStealEnabled, autoAcceptHarvestStealHarvest, autoAcceptHarvestStealSteal, ui, offlineReminder } });
         } catch (e: any) {
             handleApiError(res, e);
         }
@@ -438,11 +570,14 @@ function mountAccountRoutes(app: Application, ctx: AdminContext): void {
         }
     });
 
-    app.get('/api/settings/login-config', (_req: Request, res: Response) => {
+    app.get('/api/settings/login-config', (req: Request, res: Response) => {
         try {
             const loginSettings = store.getLoginSettings
                 ? store.getLoginSettings()
                 : { wechatQrLogin: true, qqQrLogin: false, napCatEndpoint: '', napCatSignature: '' };
+            if ((req as any).panelUser) {
+                return res.json({ ok: true, data: { wechatQrLogin: loginSettings.wechatQrLogin, qqQrLogin: false } });
+            }
             res.json({ ok: true, data: loginSettings });
         } catch (e: any) {
             handleApiError(res, e);

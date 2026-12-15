@@ -67,9 +67,12 @@ test('QQ and WeChat overrides persist independently, including writes from older
 test('configuration snapshots and worker starts carry both versions with each account platform', () => {
     const saved = config.getRuntimeConfig();
     try {
-        config.updateRuntimeConfig({ clientVersion: 'qq-config', wxClientVersion: 'wx-config' });
+        config.updateRuntimeConfig({ clientVersion: 'qq-config', wxClientVersion: 'wx-config', serverUrl: 'wss://gateway.example.invalid' });
         const { createRuntimeState } = require('../dist/runtime/runtime-state');
-        const state = createRuntimeState({ store: { getConfigSnapshot: () => ({ automation: {} }) } });
+        const state = createRuntimeState({ store: {
+            getConfigSnapshot: () => ({ automation: {} }),
+            getAccounts: () => ({ accounts: [{ id: 'qq', ownerId: 'admin' }, { id: 'wx', ownerId: 'member' }] }),
+        } });
         const { createWorkerManager } = load('runtime/worker-manager.js', {
             '../services/scheduler': { createScheduler: () => ({ clear() {} }) },
         });
@@ -92,6 +95,9 @@ test('configuration snapshots and worker starts carry both versions with each ac
             assert.equal(start.config.platform, platform);
             assert.equal(start.config.systemClientVersion, 'qq-config');
             assert.equal(start.config.systemWxClientVersion, 'wx-config');
+            const expectedGateway = platform === 'qq' ? 'wss://gateway.example.invalid' : config.getDefaultSystemConfig().serverUrl;
+            assert.equal(start.config.systemServerUrl, expectedGateway);
+            assert.equal(sync.config.systemServerUrl, expectedGateway);
             assert.deepEqual(start.config.systemDeviceInfo, { ...saved.deviceInfo, clientVersion: 'qq-config' });
             assert.equal(sync.config.systemWxClientVersion, 'wx-config');
         }
@@ -157,4 +163,39 @@ test('saving or resetting connection settings never restarts live QQ or WeChat a
         assert.equal(response.data.current.wxClientVersion, config.DEFAULT_WX_CLIENT_VERSION);
         assert.equal(broadcasts, 2);
     } finally { config.updateRuntimeConfig(saved); }
+});
+
+test('a stopped account starts only after saving a fresh login code', async () => {
+    const accounts = [{ id: '1', name: '旧备注', code: 'previous-code' }];
+    const writes = [];
+    const starts = [];
+    const routes = new Map();
+    const { mountAccountRoutes } = load('controllers/admin/account-routes.js', { '../../models/store': {
+        addOrUpdateAccount(payload) {
+            writes.push({ ...payload });
+            Object.assign(accounts[0], payload);
+            return { accounts };
+        },
+    } });
+    mountAccountRoutes({ get() {}, post: (route, handler) => routes.set(route, handler), delete() {}, put() {} }, { provider: {
+        getAccounts: () => ({ accounts }),
+        isAccountRunning: () => false,
+        startAccount: id => starts.push(id),
+        restartAccount: () => assert.fail('Stopped accounts should use the normal start entry point'),
+    } });
+
+    async function save(body) {
+        const response = { statusCode: 200, status(code) { this.statusCode = code; return this; } };
+        response.json = value => { response.data = value; };
+        await routes.get('/api/accounts')({ body }, response);
+        return response;
+    }
+
+    assert.equal((await save({ id: '1', name: '新备注' })).data.ok, true);
+    assert.equal((await save({ id: '1', name: '新备注', code: 'previous-code' })).statusCode, 400);
+    assert.deepEqual(starts, []);
+    assert.equal(writes.length, 1);
+    assert.equal((await save({ id: '1', name: '新备注', code: 'fresh-code' })).data.ok, true);
+    assert.deepEqual(starts, ['1']);
+    assert.equal(writes.at(-1).code, 'fresh-code');
 });

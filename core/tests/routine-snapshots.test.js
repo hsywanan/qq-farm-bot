@@ -1,0 +1,35 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const crypto = require('node:crypto');
+const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'farm-routines-'));
+process.env.FARM_DATA_DIR = directory;
+const snapshots = require('../dist/models/routine-snapshots');
+test.after(() => fs.rmSync(directory, {recursive:true,force:true}));
+test('daily snapshots persist offline per account and exclude arbitrary payload fields', () => {
+ const input = {date:'2026-12-12',token:'must-not-store',gifts:[{key:'email_rewards',label:'邮箱奖励',enabled:true,doneToday:true,token:'also-private'}],ranch:{gifts:[{key:'daily_share',label:'分享礼包',enabled:false,doneToday:false,result:'error'}]}};
+ snapshots.saveRoutineSnapshot('a',input);
+ assert.equal(snapshots.readRoutineSnapshot('b'),null);
+ const first = snapshots.readRoutineSnapshot('a');
+ assert.equal(first.rows[0].space,'farm');
+ assert.equal(first.rows[1].space,'ranch');
+ assert.equal(first.rows[1].result,'error');
+ assert.equal(first.rows[0].token,undefined);
+ const id=require.resolve('../dist/models/routine-snapshots');delete require.cache[id];
+ assert.deepEqual(require(id).readRoutineSnapshot('a').rows,first.rows);
+ assert.equal(fs.readFileSync(path.join(directory,'panel.sqlite')).includes(Buffer.from('must-not-store')),false);
+ snapshots.saveRoutineSnapshot('a',{...input,date:'2026-12-13',gifts:[]});
+ assert.equal(snapshots.readRoutineSnapshot('a').date,'2026-12-13');
+});
+test('offline ranch holds use explicit account identity rather than the process account', () => {
+ const dir=path.join(directory,'ranch-operations');fs.mkdirSync(dir,{recursive:true});
+ const record={id:'hold',target:'upgrade:1',label:'升级设施',costs:[{resourceKey:'item:1007',amount:'10'}],createdAt:1,message:'待核对'};
+ fs.writeFileSync(path.join(dir,crypto.createHash('sha256').update('a').digest('hex')+'.json'),JSON.stringify([record]));
+ process.env.FARM_ACCOUNT_ID='b';
+ const {readPendingOperations}=require('../dist/services/ranch/operation-state');
+ assert.deepEqual(readPendingOperations('a'),[record]);
+ assert.deepEqual(readPendingOperations('b'),[]);
+ assert.throws(()=>readPendingOperations(''),/账号/);
+});

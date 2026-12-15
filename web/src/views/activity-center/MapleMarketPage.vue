@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { ActivityDirectoryItemDto, ActivityRulesDto } from '@/stores/activity-center'
 import { NButton } from 'naive-ui/es/button'
+import { NInput } from 'naive-ui/es/input'
 import { NInputNumber } from 'naive-ui/es/input-number'
 import { NModal } from 'naive-ui/es/modal'
 import { NTab, NTabs } from 'naive-ui/es/tabs'
@@ -21,6 +22,7 @@ defineEmits<{ back: [] }>()
 
 interface MapleMarketOverview {
   rules: ActivityRulesDto | null
+  marketOpen: boolean | null
   initialPrice: number | null
   currentPrice: number | null
   shareBonus: number | null
@@ -30,6 +32,8 @@ interface MapleMarketOverview {
   shareSeedCount: number | null
   coinBalance: string | null
   remainingPurchaseQuota: string | null
+  pendingCommission: string | null
+  sweetPotatoBalance: string | null
   settlement: { quantity: string, coins: string } | null
   catalog: { coinBalance: string, goods: { index: number, price: number, limit: number, remaining: number }[] } | null
 }
@@ -48,78 +52,170 @@ const purchaseRecords = ref<MaplePurchaseRecord[]>([])
 const recordsLoading = ref(false)
 const recordsError = ref('')
 const overview = ref<MapleMarketOverview | null>(null)
+const marketClosed = computed(() => overview.value?.marketOpen === false)
 const loadError = ref('')
 const showRules = ref(false)
 const loading = ref(false)
 const pendingAction = ref(false)
-const dailyAutoShare = ref<boolean | null>(null)
+const sellCount = ref<number | null>(1)
+interface FriendShopInput { gid: string, shareKey: string }
+interface FriendShopQuote { gid: string, name: string, price: number, remaining: string | null, canSell: boolean }
+const friendShopText = ref('')
+const friendShopQuotes = ref<FriendShopQuote[]>([])
+const friendShopInputs = ref<FriendShopInput[]>([])
+const friendShopLoading = ref(false)
+const friendShopNotice = ref('')
+const selectedShopGid = ref('')
+let friendShopRequest = 0
+const selectedFriendQuote = computed(() => friendShopQuotes.value.find(quote => quote.gid === selectedShopGid.value))
+const salePrice = computed(() => selectedFriendQuote.value?.price ?? overview.value?.currentPrice ?? 0)
+
+async function compareFriendShops() {
+  const accountId = currentAccountId.value
+  if (!accountId || friendShopLoading.value)
+    return
+  const entries = friendShopText.value.trim().split(/\r?\n/).filter(line => line.trim())
+  const shops = entries.map((line) => {
+    const [gid = '', shareKey = ''] = line.trim().split(/[\s,，]+/)
+    return { gid, shareKey }
+  })
+  if (!shops.length || shops.length > 5 || shops.some(shop => !/^[1-9]\d*$/.test(shop.gid) || !shop.shareKey)) {
+    friendShopNotice.value = '每行填写一个好友 GID 和分享标识，最多 5 家'
+    return
+  }
+  const request = ++friendShopRequest
+  friendShopLoading.value = true
+  friendShopNotice.value = ''
+  selectedShopGid.value = ''
+  friendShopQuotes.value = []
+  friendShopInputs.value = []
+  try {
+    const config = { headers: { 'x-account-id': accountId }, skipErrorToast: true, timeout: 30000 }
+    const { data } = await api.post('/api/activity-center/maple-market/friend-quotes', { shops }, config)
+    if (request !== friendShopRequest)
+      return
+    if (!data.ok)
+      throw new Error(data.error || '未获取好友报价')
+    friendShopQuotes.value = data.data.quotes
+    friendShopInputs.value = shops
+    const failed = data.data.unavailable.length
+    friendShopNotice.value = failed ? `${failed} 家小铺未返回有效报价` : ''
+  }
+  catch (error) {
+    if (request === friendShopRequest)
+      friendShopNotice.value = getApiErrorMessage(error, '未获取好友报价')
+  }
+  finally {
+    if (request === friendShopRequest)
+      friendShopLoading.value = false
+  }
+}
+const automationLabels = { maple_auto_claim_seeds: '每日自动领种', maple_auto_share: '每日自动分享', maple_auto_claim_commission: '自动领取提成' } as const
+type AutomationKey = keyof typeof automationLabels
+const automationKeys = Object.keys(automationLabels) as AutomationKey[]
+const activityAutomation = ref<Partial<Record<AutomationKey, boolean>> | null>(null)
 const autoShareSaving = ref(false)
 const toast = useToastStore()
 const exchangeQuantities = ref<Record<number, number>>({})
 const refreshCount = ref(0)
 const { currentAccountId } = storeToRefs(useAccountStore())
-const { mapleShareReceipt, realtimeConnected } = storeToRefs(useStatusStore())
+const { mapleMarketReceipt, realtimeConnected, status } = storeToRefs(useStatusStore())
 
-watch(mapleShareReceipt, (receipt) => {
+const taskStateLabels = {
+  offline: '账号离线',
+  disabled: '自动任务已关闭',
+  paused: '自动任务已暂停',
+  running: '正在检查',
+  done: '今日已完成',
+  waiting: '等待检查',
+}
+const taskResultLabels = { pending: '等待首次检查', confirmed: '已确认', deferred: '已跳过或等待重试', failed: '请求失败' }
+interface MapleTaskStatus {
+  state: keyof typeof taskStateLabels
+  lastResult: keyof typeof taskResultLabels
+  lastStartedAt: number
+  lastSuccessAt: number
+  nextCheckAt: number | null
+  reasons: string[]
+}
+const mapleTask = computed<MapleTaskStatus | null>(() => {
+  if (!currentAccountId.value || String(status.value?.accountId || '') !== String(currentAccountId.value))
+    return null
+  return status.value?.mapleTask ?? null
+})
+
+function taskTime(timestamp: number | null) {
+  return timestamp ? new Date(timestamp).toLocaleString() : '—'
+}
+
+watch(mapleMarketReceipt, (receipt) => {
   if (receipt && receipt.accountId === currentAccountId.value)
     refreshCount.value++
 })
 
 watch(realtimeConnected, (connected) => {
-  if (connected && (loadError.value || dailyAutoShare.value === true && overview.value?.sharedToday !== true))
+  if (connected && (loadError.value || activityAutomation.value && automationKeys.some(key => activityAutomation.value?.[key])))
     refreshCount.value++
 })
 
 watch(currentAccountId, async (accountId, _, onCleanup) => {
-  dailyAutoShare.value = null
+  activityAutomation.value = null
+  sellCount.value = 1
+  friendShopRequest++
+  friendShopText.value = ''
+  friendShopQuotes.value = []
+  friendShopInputs.value = []
+  friendShopNotice.value = ''
+  friendShopLoading.value = false
+  selectedShopGid.value = ''
   if (!accountId)
     return
   const controller = new AbortController()
   onCleanup(() => controller.abort())
   const config = { headers: { 'x-account-id': accountId }, signal: controller.signal, skipErrorToast: true }
   try {
-    const { data } = await api.get<{ ok: boolean, data?: { automation?: { maple_auto_share?: boolean } }, error?: string }>(
+    const { data } = await api.get<{ ok: boolean, data?: { automation?: Partial<Record<AutomationKey, boolean>> }, error?: string }>(
       '/api/settings', config,
     )
     if (controller.signal.aborted)
       return
     if (!data.ok || !data.data)
-      throw new Error(data.error || '无法读取自动分享设置')
-    dailyAutoShare.value = data.data.automation?.maple_auto_share === true
+      throw new Error(data.error || '无法读取活动自动化设置')
+    activityAutomation.value = data.data.automation ?? {}
   }
   catch (error) {
     if (!controller.signal.aborted)
-      toast.error(getApiErrorMessage(error, '无法读取自动分享设置'))
+      toast.error(getApiErrorMessage(error, '无法读取活动自动化设置'))
   }
 }, { immediate: true })
 
-async function saveDailyAutoShare(value: boolean | undefined) {
+async function saveActivityAutomation(key: AutomationKey, value: boolean | undefined) {
   const accountId = currentAccountId.value
-  if (!accountId || typeof value !== 'boolean' || dailyAutoShare.value == null || autoShareSaving.value)
+  if (!accountId || typeof value !== 'boolean' || activityAutomation.value == null || autoShareSaving.value)
     return
   autoShareSaving.value = true
   const config = { headers: { 'x-account-id': accountId }, timeout: 15000, skipErrorToast: true }
   try {
     const { data } = await api.post<{ ok: boolean, saved?: boolean, error?: string }>(
-      '/api/settings/save', { automation: { maple_auto_share: value } }, config,
+      '/api/settings/save', { automation: { [key]: value } }, config,
     )
     if (currentAccountId.value !== accountId)
       return
     if (data.ok || data.saved)
-      dailyAutoShare.value = value
+      activityAutomation.value = { ...activityAutomation.value, [key]: value }
     if (!data.ok) {
       if (data.saved)
         toast.warning(data.error || '设置已保存，等待账号确认')
       else
-        throw new Error(data.error || '自动分享设置保存失败')
+        throw new Error(data.error || '活动自动化设置保存失败')
     }
     else {
-      toast.success(value ? '已开启每日自动分享' : '已关闭每日自动分享')
+      toast.success(`${value ? '已开启' : '已关闭'}${automationLabels[key]}`)
     }
   }
   catch (error) {
     if (currentAccountId.value === accountId)
-      toast.error(getApiErrorMessage(error, '自动分享设置保存失败'))
+      toast.error(getApiErrorMessage(error, '活动自动化设置保存失败'))
   }
   finally {
     autoShareSaving.value = false
@@ -211,7 +307,7 @@ const exchangeGoods = computed(() => {
 type ExchangeItem = (typeof exchangeGoods.value)[number]
 
 function canExchange(item: ExchangeItem) {
-  return !loading.value && !loadError.value && !pendingAction.value && item.maximum > 0
+  return !marketClosed.value && !loading.value && !loadError.value && !pendingAction.value && item.maximum > 0
 }
 
 function setExchangeQuantity(item: ExchangeItem, value: number | null) {
@@ -233,23 +329,83 @@ async function exchangeItem(item: ExchangeItem) {
     delete exchangeQuantities.value[item.index]
 }
 
+async function submitMarketTrade(action: 'claim-commission' | 'sell') {
+  const accountId = currentAccountId.value
+  if (!accountId || !(action === 'sell' ? canSellPotatoes.value : canClaimCommission.value))
+    return
+  pendingAction.value = true
+  try {
+    const config = { headers: { 'x-account-id': accountId }, skipErrorToast: true }
+    const selling = action === 'sell'
+    const shop = friendShopInputs.value.find(entry => entry.gid === selectedShopGid.value)
+    const payload = selling ? { count: sellCount.value, price: salePrice.value, shop } : {}
+    const { data } = await api.post(`/api/activity-center/maple-market/${action}`, payload, config)
+    if (!data.ok)
+      throw new Error(data.error || '未确认操作结果')
+    if (currentAccountId.value === accountId) {
+      if (selling) {
+        sellCount.value = 1
+        if (shop) {
+          friendShopQuotes.value = friendShopQuotes.value.filter(quote => quote.gid !== shop.gid)
+          selectedShopGid.value = ''
+        }
+        toast.success(`已出售 ${amountText(data.data.sold)} 个蜜薯，获得 ${amountText(data.data.total)} 福气币`)
+      }
+      else {
+        toast.success(`已领取 ${amountText(data.data.amount)} 福气币`)
+      }
+    }
+  }
+  catch (error) {
+    if (currentAccountId.value === accountId)
+      toast.error(getApiErrorMessage(error, '未确认操作结果，请先刷新核对'))
+  }
+  finally {
+    pendingAction.value = false
+    if (currentAccountId.value === accountId)
+      refreshCount.value++
+  }
+}
+
+const maximumPotatoSale = computed(() => {
+  const balance = Number(overview.value?.sweetPotatoBalance)
+  if (!Number.isSafeInteger(balance) || balance <= 0)
+    return 0
+  const quote = selectedFriendQuote.value
+  return quote ? quote.canSell ? Math.min(balance, Number(quote.remaining) || 0) : 0 : balance
+})
+const canSellPotatoes = computed(() => Number.isSafeInteger(sellCount.value) && Number(sellCount.value) > 0
+  && Number(sellCount.value) <= maximumPotatoSale.value && salePrice.value > 0
+  && !marketClosed.value && !pendingAction.value && !loading.value && !loadError.value)
+const estimatedSale = computed(() => canSellPotatoes.value
+  ? (BigInt(sellCount.value!) * BigInt(salePrice.value)).toString() : null)
+const canClaimCommission = computed(() => /^[1-9]\d*$/.test(overview.value?.pendingCommission ?? '') && !marketClosed.value && !pendingAction.value && !loading.value && !loadError.value)
+
 async function submitAction(action: 'claim-seeds' | 'share' | 'exchange', payload?: object) {
   const accountId = currentAccountId.value
-  if (!accountId || pendingAction.value || loading.value || loadError.value)
+  if (!accountId || marketClosed.value || pendingAction.value || loading.value || loadError.value)
     return
   pendingAction.value = true
   try {
     const config = { headers: { 'x-account-id': accountId }, skipErrorToast: true }
     const { data } = await api.post<{
       ok: boolean
-      data?: { reward: { count: number, itemId: number }, rewardName?: string, coinBalance?: string | null }
+      data?: { reward: { count: number, itemId: number } | null, claimedReward?: { count: number }, rewardName?: string, coinBalance?: string | null }
       error?: string
     }>(`/api/activity-center/maple-market/${action}`, payload ?? {}, config)
     if (!data.ok || !data.data)
       throw new Error(data.error || '未能确认操作结果，请先刷新核对')
     if (currentAccountId.value === accountId) {
-      const { count, itemId } = data.data.reward
-      const { coinBalance } = data.data
+      const { coinBalance, claimedReward, reward } = data.data
+      if (!reward && action === 'share') {
+        toast.success(claimedReward
+          ? `已领取今日种子 ${claimedReward.count} 粒，分享成功，分享种子数量待确认`
+          : '分享成功，种子数量待确认')
+        return true
+      }
+      if (!reward)
+        throw new Error('奖励回执未确认，请刷新核对')
+      const { count, itemId } = reward
       if (action === 'exchange' && coinBalance != null && overview.value) {
         overview.value.coinBalance = coinBalance
         if (overview.value.catalog)
@@ -258,7 +414,9 @@ async function submitAction(action: 'claim-seeds' | 'share' | 'exchange', payloa
       const name = data.data.rewardName || MAPLE_MARKET_GOODS.find(item => item.id === itemId)?.name || `道具 #${itemId}`
       const messages = {
         'claim-seeds': `已领取 ${count} 粒红薯种子`,
-        'share': `分享奖励，获得 ${count} 粒红薯种子`,
+        'share': claimedReward
+          ? `已领取今日种子 ${claimedReward.count} 粒，分享另获 ${count} 粒红薯种子`
+          : `分享奖励，获得 ${count} 粒红薯种子`,
         'exchange': `兑换成功，获得 ${name} ×${numberFormat.format(count)}`,
       }
       toast.success(messages[action])
@@ -357,6 +515,7 @@ const activityPeriod = computed(() => {
 
     <div class="maple-content">
       <p v-if="loadError" class="maple-note" role="status">{{ loadError }}</p>
+      <p v-else-if="marketClosed" class="maple-note" role="status">活动当前未开放，可查看已有活动数据。</p>
       <template v-if="tab === 'rules'">
         <section class="maple-card">
           <header class="maple-overview">
@@ -365,15 +524,9 @@ const activityPeriod = computed(() => {
               <p v-if="overview?.sharedToday">今日已分享</p>
             </div>
             <div class="maple-share-controls">
-              <BaseSwitch
-                :model-value="dailyAutoShare ?? false"
-                :disabled="dailyAutoShare == null || autoShareSaving"
-                label="每日自动分享"
-                @update:model-value="saveDailyAutoShare"
-              />
               <NButton
                 secondary
-                :disabled="!overview?.seedsClaimed || overview.sharedToday !== false || pendingAction || loading || !!loadError"
+                :disabled="marketClosed || overview?.seedsClaimed == null || overview.sharedToday !== false || pendingAction || loading || !!loadError"
                 @click="submitAction('share')"
               >
                 <template #icon>
@@ -389,6 +542,86 @@ const activityPeriod = computed(() => {
             <div><dt>分享加价</dt><dd>{{ priceText(overview?.shareBonus) }}</dd></div>
             <div><dt>分享奖励种子</dt><dd>{{ priceText(overview?.shareSeedCount) }}</dd></div>
           </dl>
+        </section>
+
+        <section class="maple-card p-4">
+          <div class="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h3 class="font-semibold">出售蜜薯</h3>
+              <p class="maple-note">可售库存 <strong>{{ amountText(overview?.sweetPotatoBalance) }}</strong></p>
+              <p v-if="canSellPotatoes" class="maple-note">
+                预计获得 {{ amountText(estimatedSale) }} 福气币
+              </p>
+            </div>
+            <div class="flex items-center gap-2">
+              <NInputNumber
+                v-model:value="sellCount" class="w-24" size="small" :min="1" :max="Math.max(1, maximumPotatoSale)"
+                :precision="0" :disabled="!maximumPotatoSale || pendingAction" aria-label="蜜薯出售数量"
+              />
+              <NButton secondary size="small" :disabled="!canSellPotatoes" @click="submitMarketTrade('sell')">
+                {{ selectedFriendQuote ? `出售给 ${selectedFriendQuote.name}` : '出售给自家小铺' }}
+              </NButton>
+            </div>
+          </div>
+        </section>
+
+        <section class="maple-card p-4">
+          <h3 class="font-semibold">好友小铺比价</h3>
+          <label for="maple-friend-shops" class="maple-note block">每行填一个好友 GID 和当天分享标识，用空格分开</label>
+          <NInput
+            id="maple-friend-shops" v-model:value="friendShopText" type="textarea"
+            :autosize="{ minRows: 2, maxRows: 5 }" :disabled="friendShopLoading" :maxlength="800"
+          />
+          <div class="mt-2 flex flex-wrap items-center gap-3">
+            <NButton secondary size="small" :loading="friendShopLoading" :disabled="!currentAccountId || !friendShopText.trim()" @click="compareFriendShops">
+              比价
+            </NButton>
+            <p v-if="friendShopNotice" class="maple-note" aria-live="polite">{{ friendShopNotice }}</p>
+            <NButton v-if="selectedFriendQuote" text size="small" @click="selectedShopGid = ''">
+              改卖给自家小铺
+            </NButton>
+          </div>
+          <ul v-if="friendShopQuotes.length" class="mt-3 space-y-2">
+            <li v-for="quote in friendShopQuotes" :key="quote.gid" class="flex flex-wrap items-center justify-between gap-2">
+              <span>{{ quote.name }} · {{ priceText(quote.price) }} 福气币/个 · 剩余 {{ amountText(quote.remaining) }}</span>
+              <NButton
+                secondary size="small" :disabled="marketClosed || !quote.canSell || Number(quote.remaining) <= 0 || pendingAction"
+                :aria-pressed="selectedShopGid === quote.gid" @click="selectedShopGid = quote.gid; sellCount = 1"
+              >
+                {{ selectedShopGid === quote.gid ? '已选择' : '选此小铺' }}
+              </NButton>
+            </li>
+          </ul>
+        </section>
+
+        <section class="maple-card p-4">
+          <div class="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h3 class="font-semibold">收购提成</h3>
+              <p class="maple-note">待领取 <strong>{{ amountText(overview?.pendingCommission) }}</strong> 福气币</p>
+            </div>
+            <NButton secondary size="small" :disabled="!canClaimCommission" @click="submitMarketTrade('claim-commission')">
+              领取提成
+            </NButton>
+          </div>
+          <div class="mt-3 flex flex-wrap gap-4">
+            <BaseSwitch
+              v-for="key in automationKeys" :key="key" :model-value="activityAutomation?.[key] ?? false"
+              :disabled="activityAutomation == null || autoShareSaving" :label="automationLabels[key]"
+              @update:model-value="saveActivityAutomation(key, $event)"
+            />
+          </div>
+          <div v-if="mapleTask" class="mt-4 border-t border-[var(--ui-border)] pt-3 text-sm">
+            <p class="font-medium">{{ taskStateLabels[mapleTask.state] }}</p>
+            <dl class="maple-note mt-2 flex flex-wrap gap-x-6 gap-y-2">
+              <div><dt>上次检查</dt><dd>{{ taskTime(mapleTask.lastStartedAt) }}</dd></div>
+              <div><dt>上次确认</dt><dd>{{ taskTime(mapleTask.lastSuccessAt) }}</dd></div>
+              <div><dt>{{ mapleTask.state === 'paused' ? '恢复时间' : '最早下次检查' }}</dt><dd>{{ taskTime(mapleTask.nextCheckAt) }}</dd></div>
+            </dl>
+            <p class="maple-note mt-2">
+              {{ taskResultLabels[mapleTask.lastResult] }}<span v-if="mapleTask.reasons.length"> · {{ mapleTask.reasons.join(' · ') }}</span>
+            </p>
+          </div>
         </section>
 
         <div class="maple-records-trigger">
@@ -408,7 +641,7 @@ const activityPeriod = computed(() => {
               <p>{{ step.copy }}</p>
               <NButton
                 v-if="step.title === '领取种子' && overview?.seedsClaimed === false"
-                secondary size="small" :disabled="pendingAction || loading || !!loadError" @click="submitAction('claim-seeds')"
+                secondary size="small" :disabled="marketClosed || pendingAction || loading || !!loadError" @click="submitAction('claim-seeds')"
               >
                 领取
               </NButton>

@@ -203,6 +203,7 @@ test('上游 Worker 的登录与跨日强制任务遵守邮箱时刻，同日整
     let otherRoutines = 0;
     const noop = () => {};
     const modules = {
+        '../models/task-journal': { recoverInterruptedTasks: () => {} },
         'node:worker_threads': {},
         '../config/config': { CONFIG: { timeZone: 'Asia/Shanghai' } },
         '../models/store': { getAutomation: () => ({}), applyConfigSnapshot: value => value },

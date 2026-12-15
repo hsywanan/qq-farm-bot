@@ -1,3 +1,5 @@
+import { mountOperationsRoutes, installOperationAudit } from './operations-routes';
+import { mountSocialCommerceRoutes } from './social-commerce-routes';
 import type { AdminContext } from './context';
 import { mountYybScanRoutes } from './yyb-scan-routes';
 export {};
@@ -41,7 +43,8 @@ function startAdminServer(dataProvider: any): void {
     ctx = createAdminContext(dataProvider);
 
     const app = express();
-    app.set('trust proxy', true);
+    const trustedProxies = String(process.env.FARM_TRUST_PROXY || '').split(',').map(value => value.trim()).filter(Boolean);
+    app.set('trust proxy', trustedProxies.length ? trustedProxies : false);
     app.use(express.json());
 
     ctx.app = app;
@@ -56,7 +59,7 @@ function startAdminServer(dataProvider: any): void {
             res.header('Access-Control-Allow-Origin', '*');
         }
 
-        res.header('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS, PUT');
+        res.header('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS, PUT, PATCH');
         res.header('Access-Control-Allow-Headers', 'Content-Type, x-account-id, x-admin-token, x-proxy-api-key, x-proxy-api-url, x-proxy-app-id');
         res.header('Access-Control-Allow-Credentials', 'true');
         res.header('Access-Control-Max-Age', '86400');
@@ -134,11 +137,14 @@ function startAdminServer(dataProvider: any): void {
     mountAuthRoutes(app, ctx);
     const closeWechatLogin = mountYybScanRoutes(app, ctx);
     mountQqLoginRoutes(app, ctx);
+    installOperationAudit(app, ctx);
     mountFarmRoutes(app, ctx);
     mountFriendRoutes(app, ctx);
     mountAccountRoutes(app, ctx);
     mountActivityCenterRoutes(app, ctx);
     mountCommerceRoutes(app, ctx);
+    mountSocialCommerceRoutes(app, ctx);
+    mountOperationsRoutes(app, ctx);
     mountSystemUpdateRoutes(app, ctx);
 
     // SPA fallback

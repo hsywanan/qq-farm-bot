@@ -7,6 +7,7 @@ import { NPopover } from 'naive-ui/es/popover'
 import { storeToRefs } from 'pinia'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
+import { getApiErrorMessage } from '@/api'
 import ConfirmModal from '@/components/ConfirmModal.vue'
 import LandCard from '@/components/FarmLandCard.vue'
 import LandDetailModal from '@/components/LandDetailModal.vue'
@@ -93,6 +94,7 @@ const confirmConfig = ref({
   title: '',
   message: '',
   opType: '',
+  landIds: [] as number[],
 })
 
 const selectedInteractionItemId = ref<string>()
@@ -104,7 +106,7 @@ const interactionConfirmMessage = ref('')
 const selecting = ref(!!route.query.interactionItem)
 const selectedIds = ref<string[]>([])
 const batchPending = ref(false)
-type BatchAction = FertilizerType | 'farming' | 'item'
+type BatchAction = FertilizerType | 'farming' | 'item' | 'remove'
 const batchAction = ref<BatchAction>(route.query.interactionItem ? 'item' : 'normal')
 
 const selectedInteractionItem = computed<FriendInteractionItemDto | null>(() => (
@@ -130,6 +132,7 @@ const selectionOptions = computed<Array<{ value: BatchAction, label: string, ico
       ]
     : []),
   { value: 'farming', label: '务农', icon: 'i-carbon-clean' },
+  { value: 'remove', label: '铲除', icon: 'i-carbon-trash-can' },
   { value: 'item', label: '道具', icon: 'i-carbon-game-console' },
 ])
 
@@ -170,7 +173,18 @@ async function executeOperate() {
   confirmVisible.value = false
   operating.value = true
   try {
-    await farmStore.operate(currentAccountId.value, confirmConfig.value.opType)
+    const { opType, landIds } = confirmConfig.value
+    const result = await farmStore.operate(currentAccountId.value, opType, null, landIds)
+    if (opType === 'remove') {
+      const removed = result?.removed?.length || 0
+      if (result?.message)
+        toast.warning(removed ? `已铲除 ${removed} 株。${result.message}` : result.message)
+      else if (removed)
+        toast.success(`已铲除 ${removed} 株作物`)
+    }
+  }
+  catch (cause) {
+    toast.error(getApiErrorMessage(cause, '农场操作失败'))
   }
   finally {
     operating.value = false
@@ -181,18 +195,24 @@ function handleOperate(opType: string) {
   if (!currentAccountId.value)
     return
 
+  if (opType === 'remove') {
+    chooseBatchAction('remove')
+    enterSelecting()
+    return
+  }
   const confirmMap: Record<string, string> = {
     harvest: '确定要收获所有成熟作物吗？',
     clear: '确定要一键务农吗？',
-    plant: '确定要一键种植吗？(根据策略配置)',
+    plant: '按当前策略种植空地和枯地。种子不足时可能购买。确定继续吗？',
     upgrade: '确定要升级所有可升级的土地吗？(消耗金币)',
-    all: '确定要一键全收吗？(包含收获、除草、种植等)',
+    all: '确定收获成熟作物并务农吗？自动种植收获开启且未暂停时，收获后可按策略补种。',
   }
 
   confirmConfig.value = {
     title: '确认操作',
     message: confirmMap[opType] || '确定执行此操作吗？',
     opType,
+    landIds: [],
   }
   confirmVisible.value = true
 }
@@ -202,6 +222,7 @@ const operations = [
   { type: 'harvest', label: '收获', icon: 'i-carbon-wheat', buttonType: 'default' },
   { type: 'clear', label: '一键务农', icon: 'i-carbon-clean', buttonType: 'default' },
   { type: 'plant', label: '种植', icon: 'i-carbon-sprout', buttonType: 'default' },
+  { type: 'remove', label: '铲除', icon: 'i-carbon-trash-can', buttonType: 'default' },
   { type: 'upgrade', label: '升级土地', icon: 'i-carbon-upgrade', buttonType: 'default' },
   { type: 'all', label: '一键全收', icon: 'i-carbon-flash', buttonType: 'primary' },
 ] as const
@@ -242,6 +263,8 @@ function canSelectLand(land: any) {
     return isFertilizeCandidate(root) && canOrganicFertilize(root)
   if (batchAction.value === 'farming')
     return isLandFarmingCandidate(root)
+  if (batchAction.value === 'remove')
+    return root.status === 'dead' || livingRemovalRemaining.value !== 0
   const item = selectedInteractionItem.value
   return !!item && item.count > 0 && !interactionItemTargetReason(item.itemId, root)
     && !hasConfirmedInteractionEffect(root, item.itemId) && !usedInteractionIdSet(item.itemId).has(String(root.id))
@@ -261,6 +284,8 @@ function selectReason(land: any) {
     return isFertilizeCandidate(root) ? '有机化肥次数已用完' : '当前作物无需施肥'
   if (batchAction.value === 'farming')
     return '当前无需务农'
+  if (batchAction.value === 'remove')
+    return '今日未枯萎作物铲除次数已用完'
   return selectedInteractionItem.value ? '当前作物不可使用此道具，或已经使用过' : '请先选择道具'
 }
 
@@ -325,8 +350,12 @@ const itemTargets = computed(() => {
 
 const availableSelectionCount = computed(() => lands.value.filter(land => !land.occupiedByMaster && canSelectLand(land)).length)
 const selectedPlotCount = computed(() => lands.value.filter(isLandSelected).length)
-const activeTargets = computed(() => ({ normal: normalTargets.value, organic: organicTargets.value, farming: farmingTargets.value, item: itemTargets.value })[batchAction.value])
-const applyLabel = computed(() => ({ normal: '施用普通化肥', organic: '施用有机化肥', farming: '开始务农', item: '使用道具' })[batchAction.value])
+const livingRemovalRemaining = computed<number | null>(() => summary.value?.livingRemovalRemaining ?? null)
+const removalTargets = computed(() => selectedLands.value.filter(isValidFarmingLand))
+const selectedLivingRemovalCount = computed(() => removalTargets.value.filter(land => land.status !== 'dead').length)
+const removalOverLimit = computed(() => batchAction.value === 'remove' && livingRemovalRemaining.value !== null && selectedLivingRemovalCount.value > livingRemovalRemaining.value)
+const activeTargets = computed(() => ({ normal: normalTargets.value, organic: organicTargets.value, farming: farmingTargets.value, item: itemTargets.value, remove: removalTargets.value })[batchAction.value])
+const applyLabel = computed(() => ({ normal: '施用普通化肥', organic: '施用有机化肥', farming: '开始务农', item: '使用道具', remove: '铲除' })[batchAction.value])
 
 watch([lands, batchAction, selectedInteractionItem, selectionBusy, showManualFertilizerButtons], () => {
   if (selectionBusy.value)
@@ -337,12 +366,17 @@ watch([lands, batchAction, selectedInteractionItem, selectionBusy, showManualFer
 }, { deep: true })
 
 async function applySelection() {
-  if (selectionBusy.value || !currentAccountConnected.value || !activeTargets.value.length)
+  if (selectionBusy.value || !currentAccountConnected.value || !activeTargets.value.length || removalOverLimit.value)
     return
   if (batchAction.value === 'normal' || batchAction.value === 'organic')
     await fertilizeSelected(batchAction.value)
   else if (batchAction.value === 'farming')
     await farmSelected()
+  else if (batchAction.value === 'remove') {
+    const landIds = removalTargets.value.map(land => Number(land.id))
+    confirmConfig.value = { title: '确认铲除作物', message: `铲除 #${landIds.join('、#')} 的 ${landIds.length} 株作物？被铲除的作物无法恢复，未枯萎作物会占用今日次数。`, opType: 'remove', landIds }
+    confirmVisible.value = true
+  }
   else
     requestUseInteractionItem()
 }
@@ -766,11 +800,15 @@ onUnmounted(() => {
                     <button type="button" :disabled="selectionBusy || !selectedIds.length" @click="selectedIds = []">清空</button>
                   </span>
                 </div>
-                <NButton type="primary" :disabled="selectionBusy || !currentAccountConnected || !activeTargets.length" :loading="selectionBusy" @click="applySelection">
+                <NButton type="primary" :disabled="selectionBusy || !currentAccountConnected || !activeTargets.length || removalOverLimit" :loading="selectionBusy" @click="applySelection">
                   {{ applyLabel }}<span v-if="activeTargets.length" class="farm-selectbar__total">{{ activeTargets.length }}{{ batchAction === 'item' ? '个' : '株' }}</span>
                 </NButton>
               </div>
             </div>
+            <p v-if="batchAction === 'remove'" class="px-2 pb-2 text-sm" aria-live="polite">
+              {{ livingRemovalRemaining === null ? '今日剩余铲除次数由游戏服务器校验。' : `今日未枯萎作物可铲除 ${livingRemovalRemaining} 次` }}
+              <span v-if="removalOverLimit" class="text-red-600">，所选未枯萎作物已超出次数</span>
+            </p>
             <div v-if="batchAction === 'item'" class="farm-item-picker">
               <BaseSelect
                 v-model="selectedInteractionItemId"
@@ -1170,4 +1208,9 @@ onUnmounted(() => {
     width: auto;
   }
 }
+.farm-head { background:var(--ui-surface-solid); padding:24px; }
+.farm-heading h3 { font-size:17px; letter-spacing:-.3px; }
+.farm-summary { padding:16px 24px; }
+.farm-state { background:transparent; padding-left:0; margin-right:12px; }
+@media(max-width:639px) { .farm-head { padding:18px 16px; } .farm-summary { padding:12px 16px; } }
 </style>

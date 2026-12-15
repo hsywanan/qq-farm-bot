@@ -10,8 +10,9 @@ for arg in "$@"; do
             CONFIRM_DESTROY=1
             ;;
         -h|--help)
-            echo "Usage: bash clean.sh --yes-destroy-workspace"
-            echo "Removes everything in the project directory except .git."
+            echo "Usage: bash clean.sh [--yes-destroy-workspace]"
+            echo "Default: removes build output and dependency caches; preserves source, data and releases."
+            echo "--yes-destroy-workspace: removes everything except .git."
             echo "Refuses to run when any session-host, backend, or deploy lock/process is active."
             exit 0
             ;;
@@ -63,8 +64,14 @@ if command -v node >/dev/null 2>&1 \
 fi
 
 if [[ "$CONFIRM_DESTROY" -ne 1 ]]; then
-    echo "Refusing destructive workspace wipe without --yes-destroy-workspace." >&2
-    exit 1
+    for relative in node_modules core/node_modules web/node_modules packages/session-contract/node_modules core/dist web/dist packages/session-contract/dist coverage .nyc_output core/coverage web/coverage .turbo; do
+        target="$SCRIPT_DIR/$relative"
+        [[ "$target" == "$SCRIPT_DIR/"* ]] || exit 1
+        rm -rf -- "$target"
+    done
+    rm -f -- "$SCRIPT_DIR/core/client.js" "$SCRIPT_DIR/web/stats.html"
+    echo "Build output cleaned. Source, data, runtime and releases were preserved."
+    exit 0
 fi
 
 echo "Removing everything in $SCRIPT_DIR except .git ..."

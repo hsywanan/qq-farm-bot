@@ -4,6 +4,12 @@ import { useAppUpdateStore } from '@/stores/app-update'
 import { useToastStore } from '@/stores/toast'
 import { isTransientNetworkError } from '@/utils/panel-update'
 
+declare module 'axios' {
+  interface AxiosRequestConfig {
+    skipErrorToast?: boolean
+  }
+}
+
 const tokenRef = useStorage('admin_token', '')
 const accountIdRef = useStorage('current_account_id', '')
 
@@ -38,7 +44,7 @@ export function getApiErrorMessage(error: unknown, fallback = '请求失败'): s
 
 api.interceptors.request.use((config) => {
   const token = tokenRef.value
-  if (token) {
+  if (token && !config.headers.has('x-admin-token')) {
     config.headers['x-admin-token'] = token
   }
   const accountId = accountIdRef.value
@@ -58,7 +64,7 @@ api.interceptors.response.use((response) => {
     appUpdate.observeBuildId(observedBuildId)
 
   const responseData = response?.data
-  const skipToast = (response?.config as any)?.skipErrorToast
+  const skipToast = response.config.skipErrorToast
   if (responseData && typeof responseData === 'object' && responseData.ok === false) {
     const message = getApiErrorMessage(responseData, '')
     if (message) {

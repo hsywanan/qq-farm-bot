@@ -8,7 +8,7 @@ const { CONFIG, updateRuntimeConfig } = require('../config/config');
 const { getLevelExpProgress, loadConfigs } = require('../config/gameConfig');
 const { getAutomation, getPreferredSeed, getConfigSnapshot, applyConfigSnapshot } = require('../models/store');
 const { checkAndClaimEmails, configureEmailClaim, getEmailDailyState } = require('../services/email');
-const { checkFarm, startFarmCheckLoop, stopFarmCheckLoop, refreshFarmCheckLoop, getLandsDetail, getAvailableSeeds, purchaseSeed, runFarmOperation, runFertilizerByConfig, fertilizeOwnLand } = require('../services/farm');
+const { checkFarm, startFarmCheckLoop, stopFarmCheckLoop, refreshFarmCheckLoop, releasePetGuard, getLandsDetail, getAvailableSeeds, purchaseSeed, runFarmOperation, runFertilizerByConfig, fertilizeOwnLand } = require('../services/farm');
 const { checkFriends, startFriendCheckLoop, stopFriendCheckLoop, refreshFriendCheckLoop, getFriendsList, getFriendsListCacheOnly, isFriendsListPartial, getFriendLandsDetail, doFriendOperation, deleteFriend } = require('../services/friend');
 const { getInteractRecords } = require('../services/interact');
 const { processInviteCodes } = require('../services/invite');
@@ -37,12 +37,15 @@ const { isGatewayHealthyForBusiness, isGatewayIdleForLowPriority, isGatewayYield
 const { connect, cleanup, configureHostedSession, activateHostedSession, detachHostedSession, getWs, getUserState, networkEvents, getGatewayLoad } = require('../utils/network');
 const { loadProto } = require('../utils/proto');
 const { runWithRequestClass } = require('../utils/request-context');
+const { configureAccountLedger } = require('../services/account-ledger');
 const { setLogHook, log, logWarn, toNum, getSystemDateKey, formatSystemDateTime24 } = require('../utils/utils');
 
 // Extend CONFIG with the unified friend-task interval used by this worker.
 interface WorkerRuntimeConfig {
     friendCheckIntervalMin: number;
     friendCheckIntervalMax: number;
+    protectDogHelpIntervalMin: number;
+    protectDogHelpIntervalMax: number;
     [key: string]: any;
 }
 
@@ -114,6 +117,7 @@ let farmTaskRunning: boolean = false;
 let nextFarmRunAt: number = 0;
 let friendTaskRunning: boolean = false;
 let nextFriendRunAt: number = 0;
+let nextProtectDogRunAt = Number.POSITIVE_INFINITY;
 // 网关卡住时各定时任务的退避时长（毫秒），0 表示按正常间隔跑
 const businessBackoffMs: Record<string, number> = { farm: 0, friend: 0, ranch: 0 };
 let lastStatusHash: string = '';
@@ -129,7 +133,23 @@ let shutdownStarted: boolean = false;
 let runtimeGeneration: number = 0;
 let lastDailyRunDate: string = '';
 let lastMapleShareDate = '';
+let mapleDiagnosticDate = '';
+const mapleReportedReasons = new Set<string>();
 let nextMapleShareCheckAt = 0;
+let mapleShareQueued = false;
+let farmRewardTask: Promise<void> | null = null;
+let nextFarmRewardCheckAt = 0;
+let farmRewardCheckedAt = 0;
+const mapleTaskStatus = {
+    lastStartedAt: 0,
+    lastFinishedAt: 0,
+    lastSuccessAt: 0,
+    lastResult: 'pending' as 'pending' | 'confirmed' | 'deferred' | 'failed',
+    reasons: [] as string[],
+};
+let automationPausedUntil = 0;
+let ranchAccountKey = '';
+let businessLoopsReady = false;
 let ranchRoutineQueued = false;
 let initialFarmCheckDone = false;
 let initialFriendCheckDone = false;
@@ -138,7 +158,7 @@ let ranchDeferredUntil = 0;
 function ranchNextRunAt(): number {
     // 首轮农场和好友巡查先完成；长好友轮次的访问间隔也不插入场景切换。
     if (!unifiedSchedulerRunning || ranchRoutineQueued || farmTaskRunning || friendTaskRunning
-        || !initialFarmCheckDone || !initialFriendCheckDone) return Infinity;
+        || !initialFarmCheckDone || (!initialFriendCheckDone && Number.isFinite(nextFriendDeadline()))) return Infinity;
     const state = ranchAutomation.getRoutineState();
     return Math.max(state.nextCheckAt, ranchDeferredUntil);
 }
@@ -170,9 +190,9 @@ function runRanchRoutine(detached = false): Promise<void> {
     const generation = runtimeGeneration;
     ranchRoutineQueued = true;
     return runExclusiveAutomationTask('ranch_routine', async () => {
-        if (!loginReady || generation !== runtimeGeneration) return;
+        if (!loginReady || automationIsPaused() || generation !== runtimeGeneration) return;
         // 排队期间农场可能已到期，拿到锁后重新判断，避免空切一次牧场。
-        if (farmTaskRunning || friendTaskRunning || Date.now() >= Math.min(nextFarmRunAt, nextFriendRunAt)) return;
+        if (farmTaskRunning || friendTaskRunning || Date.now() >= Math.min(nextFarmRunAt, nextFriendDeadline())) return;
         const deferMs = nextBusinessTickDeferMs('ranch');
         if (deferMs > 0) {
             ranchDeferredUntil = Date.now() + deferMs;
@@ -185,8 +205,9 @@ function runRanchRoutine(detached = false): Promise<void> {
         const state = ranchAutomation.getRoutineState();
         if (state.doneToday || Date.now() < state.nextCheckAt) return;
         await runWithRequestClass('friend', () => ranchAutomation.run({
-            farmDeadline: () => Math.min(nextFarmRunAt, friendTaskRunning ? Date.now() : nextFriendRunAt),
-            canContinue: () => loginReady && generation === runtimeGeneration && isGatewayHealthyForBusiness(getGatewayLoad()),
+            accountKey: ranchAccountKey,
+            farmDeadline: () => Math.min(nextFarmRunAt, friendTaskRunning ? Date.now() : nextFriendDeadline()),
+            canContinue: () => loginReady && !automationIsPaused() && generation === runtimeGeneration && isGatewayHealthyForBusiness(getGatewayLoad()),
         }));
     }, { detached }).finally(() => {
         ranchRoutineQueued = false;
@@ -196,13 +217,18 @@ function runRanchRoutine(detached = false): Promise<void> {
 const workerScheduler = createScheduler('worker');
 
 async function runDailyRoutines(force: boolean = false): Promise<void> {
-    if (!loginReady) return;
+    if (!loginReady || automationIsPaused()) return;
     try {
         await checkAndClaimEmails();
+        if (automationIsPaused()) return;
         await openCharitySettlementGiftPacksSilently();
+        if (automationIsPaused()) return;
         await checkDailyShareStatus(force);
+        if (automationIsPaused()) return;
         await performDailyMonthCardGift(force);
+        if (automationIsPaused()) return;
         await buyFreeGifts(force);
+        if (automationIsPaused()) return;
         await performDailyVipGift(force);
     } catch (e: any) {
         log('系统', `每日任务调度失败: ${e.message}`, { module: 'system', event: '每日任务', result: 'error' });
@@ -211,30 +237,134 @@ async function runDailyRoutines(force: boolean = false): Promise<void> {
 
 function queueMapleDailyShare() {
     const day = getSystemDateKey();
-    if (!loginReady || getAutomation().maple_auto_share !== true
-        || lastMapleShareDate === day || Date.now() < nextMapleShareCheckAt
+    const auto = getAutomation();
+    const share = auto.maple_auto_share === true;
+    const claimSeeds = auto.maple_auto_claim_seeds === true;
+    const claimCommission = auto.maple_auto_claim_commission === true;
+    if (!loginReady || automationIsPaused() || (!share && !claimSeeds && !claimCommission)
+        || mapleShareQueued || (lastMapleShareDate === day && !claimCommission) || Date.now() < nextMapleShareCheckAt
         || !isGatewayHealthyForBusiness(getGatewayLoad())) return;
+    mapleShareQueued = true;
     nextMapleShareCheckAt = Date.now() + 5 * 60 * 1000;
+    if (mapleDiagnosticDate !== day) {
+        mapleDiagnosticDate = day;
+        mapleReportedReasons.clear();
+    }
     const generation = runtimeGeneration;
-    const canRun = () => loginReady && generation === runtimeGeneration
-        && getAutomation().maple_auto_share === true
+    const canRun = () => loginReady && !automationIsPaused() && generation === runtimeGeneration
+        && (getAutomation().maple_auto_share === true) === share
+        && (getAutomation().maple_auto_claim_seeds === true) === claimSeeds
+        && (getAutomation().maple_auto_claim_commission === true) === claimCommission
         && isGatewayHealthyForBusiness(getGatewayLoad()) && getSystemDateKey() === day;
     runExclusiveAutomationTask('maple_daily_share', async () => {
-        const done = await require('../services/activity-center').runMapleMarketAutoShare(canRun);
-        if (done && generation === runtimeGeneration) lastMapleShareDate = day;
-    }).catch((error: Error) => {
-        if (generation === runtimeGeneration && (isGatewayYieldError(error) || /会话宿主连接已关闭/.test(error.message))) {
+        if (generation !== runtimeGeneration) return;
+        mapleTaskStatus.lastStartedAt = Date.now();
+        const reasons: string[] = [];
+        let success = false;
+        const done = await runWithRequestClass('farm',
+            () => require('../services/activity-center').runMapleMarketAutoShare(
+                canRun, { share, claimSeeds, claimCommission }, (reason: string, confirmed: boolean) => {
+                    reasons.push(reason);
+                    success ||= confirmed === true;
+                },
+            ));
+        if (done && canRun()) lastMapleShareDate = day;
+        else if (!canRun() && generation === runtimeGeneration) nextMapleShareCheckAt = Date.now() + 30_000;
+        if (generation !== runtimeGeneration) return;
+        mapleTaskStatus.lastFinishedAt = Date.now();
+        if (success) mapleTaskStatus.lastSuccessAt = mapleTaskStatus.lastFinishedAt;
+        mapleTaskStatus.lastResult = success ? 'confirmed' : 'deferred';
+        mapleTaskStatus.reasons = reasons;
+        const nextCheckAt = done && !claimCommission ? null : nextMapleShareCheckAt;
+        for (const reason of reasons) {
+            if (mapleReportedReasons.has(reason)) continue;
+            mapleReportedReasons.add(reason);
+            log('任务', `以薯换福自动任务：${reason}`, { module: 'task', event: '以薯换福自动任务', nextCheckAt });
+        }
+    }, { detached: true }).catch((error: Error) => {
+        if (generation !== runtimeGeneration) return;
+        const gatewayDeferred = isGatewayYieldError(error) || /会话宿主连接已关闭/.test(error.message);
+        if (gatewayDeferred) {
             // 下一轮仍先查询服务端的当日分享状态。回执丢失时也不会直接重发操作。
             nextMapleShareCheckAt = Date.now() + 30_000;
         }
-        logWarn('任务', `以薯换福自动分享未完成：${error.message}`, { module: 'task', event: '以薯换福自动分享' });
+        mapleTaskStatus.lastFinishedAt = Date.now();
+        mapleTaskStatus.lastResult = gatewayDeferred ? 'deferred' : 'failed';
+        mapleTaskStatus.reasons = [gatewayDeferred ? '等待游戏连接恢复' : '请求失败，请查看活动日志'];
+        logWarn('任务', `以薯换福自动任务未完成：${error.message}`, { module: 'task', event: '以薯换福自动任务', nextCheckAt: nextMapleShareCheckAt });
+    }).finally(() => {
+        mapleShareQueued = false;
     });
+}
+
+function queueFarmRewardClaims(): void {
+    const generation = runtimeGeneration;
+    const canRun = () => loginReady && businessLoopsReady && !automationIsPaused()
+        && generation === runtimeGeneration && isGatewayHealthyForBusiness(getGatewayLoad());
+    const automation = getAutomation();
+    const now = Date.now();
+    if (farmRewardTask || now < nextFarmRewardCheckAt
+        || (!automation.farm_auto_illustrated && !automation.farm_auto_collection_rewards) || !canRun()) return;
+
+    farmRewardCheckedAt = now;
+    nextFarmRewardCheckAt = now + 5 * 60_000;
+    const request = runExclusiveAutomationTask('farm_book_rewards', () => runWithRequestClass('farm', async () => {
+        const illustrated = require('../services/illustrated');
+        const collections = require('../services/collections');
+        const steps = [
+            { label: '作物图鉴', key: 'farm_auto_illustrated', claim: (allowed: () => boolean) => illustrated.claimIllustratedRewards(1, allowed) },
+            { label: '变异图鉴', key: 'farm_auto_illustrated', claim: (allowed: () => boolean) => illustrated.claimIllustratedRewards(2, allowed) },
+            { label: '藏品', key: 'farm_auto_collection_rewards', claim: collections.claimCollectionRewards },
+        ] as const;
+        for (const step of steps) {
+            const allowed = () => canRun() && getAutomation()[step.key] === true;
+            if (!allowed()) continue;
+            try {
+                const result = await step.claim(allowed);
+                if (!result || result.skipped || generation !== runtimeGeneration) continue;
+                const items = result.rewards.map((item: any) => `${item.name} ×${item.count}`).join('、');
+                log('任务', `已领取${step.label}奖励${items ? `：${items}` : ''}`, { module: 'task', event: '自动领取图鉴和藏品奖励', result: 'ok' });
+            } catch (error) {
+                if (!canRun()) break;
+                if (isGatewayYieldError(error)) {
+                    nextFarmRewardCheckAt = Date.now() + 30_000;
+                    break;
+                }
+                logWarn('任务', `${step.label}奖励暂未确认，请查看图鉴状态`, { module: 'task', event: '自动领取图鉴和藏品奖励', result: 'error' });
+            }
+        }
+    }), { detached: true });
+    farmRewardTask = request;
+    void request.catch(() => {}).finally(() => {
+        if (farmRewardTask === request) farmRewardTask = null;
+    });
+}
+
+function onFarmRewardRedDot(notify: any): void {
+    if (!loginReady || automationIsPaused() || !getAutomation().farm_auto_illustrated
+        || (!notify?.normal_reward_available && !notify?.premium_reward_available)) return;
+    const dueAt = Math.max(Date.now() + 1000, farmRewardCheckedAt + 15_000);
+    nextFarmRewardCheckAt = Math.min(nextFarmRewardCheckAt, dueAt);
+    workerScheduler.setTimeoutTask('farm_reward_notify', dueAt - Date.now(), queueFarmRewardClaims);
 }
 
 function stopDailyRoutineTimer(): void {
     workerScheduler.clear('daily_routine_interval');
+    workerScheduler.clear('farm_reward_notify');
 }
 
+let noticeQueued=false;
+let nextNoticeAt=0;
+let nextSolarCheckAt = 0;
+let solarQueued = false;
+function queueSolarAutomation(): void {
+ const generation = runtimeGeneration;
+ const canRun = () => loginReady && businessLoopsReady && !automationIsPaused() && generation === runtimeGeneration && isGatewayHealthyForBusiness(getGatewayLoad());
+ if (solarQueued || Date.now() < nextSolarCheckAt || !(getAutomation().solar_auto_claim || getAutomation().solar_auto_answer) || !canRun()) return;
+ solarQueued = true; nextSolarCheckAt = Date.now() + 5 * 60_000;
+ void runExclusiveAutomationTask('solar_calendar', () => require('../services/solar-calendar-auto').runSolarAutomation(getAutomation,canRun), {detached:true})
+ .catch(() => logWarn('任务','节令自动任务未确认，请在任务中心和日历核对',{module:'task',event:'节令自动任务'})).finally(()=>{solarQueued=false;});
+}
 function startDailyRoutineTimer(runImmediately: boolean = true): void {
     stopDailyRoutineTimer();
     lastDailyRunDate = getSystemDateKey();
@@ -244,12 +374,14 @@ function startDailyRoutineTimer(runImmediately: boolean = true): void {
     workerScheduler.setIntervalTask('daily_routine_interval', 30 * 1000, () => {
         if (!loginReady) return;
         queueMapleDailyShare();
+        queueFarmRewardClaims();
+        queueSolarAutomation();
         const today = getSystemDateKey();
         if (today === lastDailyRunDate) {
             const email = getEmailDailyState();
             if (!email.doneToday && email.result !== 'running' && Date.now() >= email.nextCheckAt) {
                 runExclusiveAutomationTask('email_claim', async () => {
-                    if (loginReady) await checkAndClaimEmails();
+                    if (loginReady && !automationIsPaused()) await checkAndClaimEmails();
                 }).catch(() => null);
             }
             return;
@@ -286,6 +418,9 @@ function applyIntervalsToRuntime(intervals: any): void {
     const friendRange = normalizeIntervalRangeSec(friendMin, friendMax, 12);
     workerConfig.friendCheckIntervalMin = friendRange.min * 1000;
     workerConfig.friendCheckIntervalMax = friendRange.max * 1000;
+    const protectDogRange = normalizeIntervalRangeSec(data.protectDogHelpMin, data.protectDogHelpMax, data.protectDogHelpSeconds || 30);
+    workerConfig.protectDogHelpIntervalMin = protectDogRange.min * 1000;
+    workerConfig.protectDogHelpIntervalMax = protectDogRange.max * 1000;
 }
 
 function randomIntervalMs(minMs: number, maxMs: number): number {
@@ -294,6 +429,21 @@ function randomIntervalMs(minMs: number, maxMs: number): number {
     if (maxSec === minSec) return minSec * 1000;
     const sec = minSec + Math.floor(Math.random() * (maxSec - minSec + 1));
     return sec * 1000;
+}
+
+function randomProtectDogHelpIntervalMs(): number {
+    return randomIntervalMs(
+        workerConfig.protectDogHelpIntervalMin || 30000,
+        workerConfig.protectDogHelpIntervalMax || 30000,
+    );
+}
+
+function nextFriendDeadline(): number {
+    return Math.min(nextFriendRunAt, nextProtectDogRunAt);
+}
+
+function protectDogHelpEnabled(auto: any): boolean {
+    return !!(auto.friend_help && auto.friend_help_protect_dog_only);
 }
 
 function resetUnifiedSchedule(): void {
@@ -307,7 +457,14 @@ function resetUnifiedSchedule(): void {
     );
     const now = Date.now();
     nextFarmRunAt = now + farmMs;
-    nextFriendRunAt = now + friendMs;
+    const auto = getAutomation();
+    const protectDogEnabled = protectDogHelpEnabled(auto);
+    nextFriendRunAt = !auto.friend_steal && !auto.friend_bad && (!auto.friend_help || protectDogEnabled)
+        ? Number.POSITIVE_INFINITY
+        : now + friendMs;
+    nextProtectDogRunAt = protectDogEnabled
+        ? now + randomProtectDogHelpIntervalMs()
+        : Number.POSITIVE_INFINITY;
     businessBackoffMs.farm = 0;
     businessBackoffMs.friend = 0;
 }
@@ -389,23 +546,20 @@ async function runFarmTick(auto: any): Promise<void> {
 }
 
 // ============ 好友统一任务：偷菜、帮助、放虫放草 ============
-async function runFriendTick(auto: any): Promise<void> {
+async function runFriendTick(): Promise<void> {
+    const now = Date.now();
+    const runRegular = now >= nextFriendRunAt;
+    const runProtectDogHelp = now >= nextProtectDogRunAt;
     if (friendTaskRunning) return;
     const generation = runtimeGeneration;
     const friendMs = randomIntervalMs(
         workerConfig.friendCheckIntervalMin || 12000,
         workerConfig.friendCheckIntervalMax || 15000
     );
-    // friend 总开关仍控制好友任务总入口；关闭时也要推进到期时间，避免调度器每秒空转。
-    if (!auto.friend) {
-        nextFriendRunAt = Date.now() + friendMs;
-        initialFriendCheckDone = true;
-        return;
-    }
-
     const friendDeferMs = nextBusinessTickDeferMs('friend');
     if (friendDeferMs > 0) {
-        nextFriendRunAt = Date.now() + friendDeferMs;
+        if (runRegular) nextFriendRunAt = Date.now() + friendDeferMs;
+        if (runProtectDogHelp) nextProtectDogRunAt = Date.now() + friendDeferMs;
         return;
     }
 
@@ -413,12 +567,16 @@ async function runFriendTick(auto: any): Promise<void> {
     try {
         // checkFriends 内部保留各自开关、经验上限、黑名单和每日捣乱次数判断。
         // 好友农场任务排在自己农场之后，前台操作永远优先于它。
-        await runWithRequestClass('friend', () => checkFriends());
+        await runWithRequestClass('friend', () => checkFriends({ runRegular, runProtectDogHelp }));
     } catch (e: any) {
         log('系统', `好友统一任务执行失败: ${e.message}`, { module: 'system', event: '好友统一任务', result: 'error' });
     } finally {
         if (generation === runtimeGeneration) {
-            nextFriendRunAt = Date.now() + friendMs;
+            const latest = getAutomation();
+            if (runRegular && Number.isFinite(nextFriendRunAt)) nextFriendRunAt = Date.now() + friendMs;
+            if (runProtectDogHelp && protectDogHelpEnabled(latest)) {
+                nextProtectDogRunAt = Date.now() + randomProtectDogHelpIntervalMs();
+            }
             friendTaskRunning = false;
             initialFriendCheckDone = true;
             scheduleUnifiedNextTick();
@@ -431,14 +589,16 @@ async function runUnifiedTick(): Promise<void> {
     const generation = runtimeGeneration;
     const now = Date.now();
     const dueFarm = now >= nextFarmRunAt;
-    const dueFriend = now >= nextFriendRunAt;
+    const dueFriend = now >= nextFriendDeadline();
     if (!dueFarm && !dueFriend && now < ranchNextRunAt()) return;
 
     const auto = getAutomation();
     // 好友按单次访问持锁，等待间隔不阻塞后续农场巡查。
-    if (dueFarm) await runExclusiveAutomationTask('farm_tick', () => runFarmTick(auto));
+    if (dueFarm) await runExclusiveAutomationTask('farm_tick', async () => {
+        if (!automationIsPaused()) await runFarmTick(auto);
+    });
     if (!unifiedSchedulerRunning || !loginReady || generation !== runtimeGeneration) return;
-    if (dueFriend && !friendTaskRunning) void runFriendTick(auto);
+    if (dueFriend && !friendTaskRunning) void runFriendTick();
     void runRanchRoutine(true).catch((error: any) => logWarn('牧场', `牧场例程失败：${error.message}`));
 }
 
@@ -452,7 +612,7 @@ function scheduleUnifiedNextTick(): void {
     const now = Date.now();
     const nextAt = Math.min(
         farmTaskRunning ? Number.POSITIVE_INFINITY : (Number(nextFarmRunAt) || (now + 1000)),
-        friendTaskRunning ? Number.POSITIVE_INFINITY : (Number(nextFriendRunAt) || (now + 1000)),
+        friendTaskRunning ? Number.POSITIVE_INFINITY : (nextFriendDeadline() || (now + 1000)),
         ranchNextRunAt(),
     );
     if (!Number.isFinite(nextAt)) return;
@@ -512,10 +672,10 @@ async function runStartupSequence(canContinue: () => boolean = () => loginReady)
     try {
         // 登录期要领的东西按 farm 班次串行跑完：邮件 / 每日分享 / 月卡 / 免费礼包 / VIP → 任务。
         await runWithRequestClass('farm', async () => {
-            if (!loginReady || !canContinue()) return;
+            if (!loginReady || !canContinue() || automationIsPaused()) return;
             await runExclusiveAutomationTask('daily_routines', () => runDailyRoutines(true));
 
-            if (!loginReady || !canContinue()) return;
+            if (!loginReady || !canContinue() || automationIsPaused()) return;
             try {
                 await checkAndClaimTasks();
             } catch (e: any) {
@@ -526,21 +686,75 @@ async function runStartupSequence(canContinue: () => boolean = () => loginReady)
         if (!loginReady || !canContinue()) return;
         // 登录串行部分跑完，才挂上主循环和后续周期性定时器，避免启动期任务叠跑。
         startBusinessLoops();
+        queueMapleDailyShare();
     } catch (e: any) {
         log('系统', `登录启动序列执行失败: ${e.message}`, { module: 'system', event: '启动序列', result: 'error' });
     }
 }
 
+function automationIsPaused(): boolean {
+    return automationPausedUntil > Date.now();
+}
+
+function scheduleAutomationResume(): void {
+    workerScheduler.clear('automation_resume');
+    if (!businessLoopsReady || !loginReady || !automationIsPaused()) return;
+    const delay = Math.min(automationPausedUntil - Date.now(), 2_147_483_647);
+    workerScheduler.setTimeoutTask('automation_resume', delay, () => {
+        if (automationIsPaused()) {
+            scheduleAutomationResume();
+            return;
+        }
+        if (loginReady && businessLoopsReady) resumeBusinessLoops();
+    });
+}
+
+function suspendBusinessLoops(): void {
+    stopUnifiedScheduler();
+    stopFarmCheckLoop({ preservePetGuard: true });
+    stopFriendCheckLoop();
+    stopDailyRoutineTimer();
+    stopMysteryShopTimer();
+    workerScheduler.clear('pet_auto_feed');
+    workerScheduler.clear('fertilizer_immediate_after_save');
+    scheduleAutomationResume();
+}
+
+function resumeBusinessLoops(): void {
+    startBusinessLoops();
+    runExclusiveAutomationTask('daily_routines', () => runDailyRoutines(true)).catch(() => null);
+    queueMapleDailyShare();
+}
+
 function startBusinessLoops(): void {
+    businessLoopsReady = true;
+    if (automationIsPaused()) {
+        scheduleAutomationResume();
+        return;
+    }
     startFarmCheckLoop({ externalScheduler: true });
     startFriendCheckLoop({ externalScheduler: true });
     startUnifiedScheduler();
     startDailyRoutineTimer(false);
+    nextFarmRewardCheckAt = 0;
+    queueFarmRewardClaims();
     startMysteryShopTimer();
+    const generation = runtimeGeneration;
+    const feedPet = () => {
+        const isCurrent = () => loginReady && !automationIsPaused() && generation === runtimeGeneration;
+        const config = getAutomation();
+        if (!isCurrent() || (!config.pet_auto_feed && !config.pet_auto_buy_food)) return;
+        const { runPetAutoFeed } = require('../services/pet-auto-feed');
+        return runExclusiveAutomationTask('pet_auto_feed',
+            () => runWithRequestClass('farm', () => runPetAutoFeed(isCurrent)), { detached: true }).catch((error: any) => {
+            logWarn('宠物', `自动喂食失败: ${error.message}`, { module: 'dog', event: '自动喂食', result: 'error' });
+        });
+    };
+    workerScheduler.setIntervalTask('pet_auto_feed', 15 * 60 * 1000, feedPet, { runImmediately: true });
 }
 
 function runMysteryShopTick(): Promise<void> {
-    if (!loginReady) return Promise.resolve();
+    if (!loginReady || automationIsPaused()) return Promise.resolve();
     const {
         isMysteryShopWatchEnabled,
         checkMysteryShopTick,
@@ -589,7 +803,19 @@ function applyRuntimeConfig(snapshot: any, syncNow: boolean = false): number {
     if (!loginReady && snapshot && snapshot.systemClientVersion !== undefined) {
         updateRuntimeConfig({ clientVersion: String(snapshot.systemClientVersion || '') });
     }
+    const wasPaused = automationPausedUntil !== 0 && !unifiedSchedulerRunning;
     const appliedSnapshot = applyConfigSnapshot(snapshot || {}, { persist: false, accountId });
+    automationPausedUntil = appliedSnapshot.automationPausedUntil ?? 0;
+    if (loginReady && businessLoopsReady) {
+        if (automationIsPaused()) {
+            if (unifiedSchedulerRunning) suspendBusinessLoops();
+            else scheduleAutomationResume();
+        }
+        else if (wasPaused) {
+            workerScheduler.clear('automation_resume');
+            resumeBusinessLoops();
+        }
+    }
     configureEmailClaim({ hour: appliedSnapshot.emailClaimHour, accountId });
     const nextRanchAuto = getAutomation();
     const ranchChanged = Object.keys(nextRanchAuto).some(key => key.startsWith('ranch_')
@@ -605,7 +831,7 @@ function applyRuntimeConfig(snapshot: any, syncNow: boolean = false): number {
         applyIntervalsToRuntime(incomingIntervals);
     }
 
-    if (loginReady) {
+    if (loginReady && !automationIsPaused()) {
         refreshFarmCheckLoop(200);
         refreshFriendCheckLoop(200);
         resetUnifiedSchedule();
@@ -614,15 +840,28 @@ function applyRuntimeConfig(snapshot: any, syncNow: boolean = false): number {
         const hasAutomationPayload = !!(snapshot && snapshot.automation && typeof snapshot.automation === 'object');
         if (hasAutomationPayload) {
             const nextAuto = getAutomation();
+            if (['farm_auto_illustrated', 'farm_auto_collection_rewards'].some(key => prevAuto[key] !== true && nextAuto[key] === true)) {
+                nextFarmRewardCheckAt = 0;
+                queueFarmRewardClaims();
+            }
+            if (['maple_auto_share', 'maple_auto_claim_seeds', 'maple_auto_claim_commission']
+                .some(key => prevAuto[key] !== true && nextAuto[key] === true)) {
+                lastMapleShareDate = '';
+                mapleReportedReasons.clear();
+                nextMapleShareCheckAt = 0;
+                queueMapleDailyShare();
+            }
 
             const prevFertilizerMode = String(prevAuto && prevAuto.fertilizer ? prevAuto.fertilizer : '').toLowerCase();
             const nextFertilizerMode = String(nextAuto && nextAuto.fertilizer ? nextAuto.fertilizer : '').toLowerCase();
             const fertilizerChanged = prevFertilizerMode !== nextFertilizerMode;
             if (fertilizerChanged && (nextFertilizerMode === 'both' || nextFertilizerMode === 'organic' || nextFertilizerMode === 'smart')) {
                 workerScheduler.setTimeoutTask('fertilizer_immediate_after_save', 600, async () => {
-                    if (!loginReady) return;
+                    if (!loginReady || automationIsPaused()) return;
                     try {
-                        await runExclusiveAutomationTask('fertilizer_immediate', () => runFertilizerByConfig([], { skipNormal: true }));
+                        await runExclusiveAutomationTask('fertilizer_immediate', async () => {
+                            if (!automationIsPaused()) await runFertilizerByConfig([], { skipNormal: true });
+                        });
                     } catch (e: any) {
                         log('施肥', `保存配置后立即施肥失败: ${e.message}`, {
                             module: 'farm',
@@ -641,6 +880,21 @@ function applyRuntimeConfig(snapshot: any, syncNow: boolean = false): number {
     return appliedConfigRevision;
 }
 
+let wxIdentityReply: ((accepted: boolean) => void) | undefined;
+
+function verifyWxIdentity(): Promise<boolean> {
+    if (!process.send && !parentPort) return Promise.resolve(true);
+    return new Promise(resolve => {
+        const timer = setTimeout(() => wxIdentityReply?.(false), 8000);
+        wxIdentityReply = accepted => {
+            clearTimeout(timer);
+            wxIdentityReply = undefined;
+            resolve(accepted);
+        };
+        sendToMaster({ type: 'wx_identity', gid: getUserState().gid });
+    });
+}
+
 // 接收主进程指令
 onMasterMessage(async (msg: any) => {
     try {
@@ -648,6 +902,8 @@ onMasterMessage(async (msg: any) => {
             await startBot(msg.config);
         } else if (msg.type === 'stop' || msg.type === 'detach') {
             await stopBot(msg.type === 'detach');
+        } else if (msg.type === 'wx_identity_result') {
+            wxIdentityReply?.(msg.accepted === true);
         } else if (msg.type === 'api_call') {
             handleApiCall(msg);
         } else if (msg.type === 'config_sync') {
@@ -675,6 +931,8 @@ async function startBot(config: any): Promise<void> {
     runtimeGeneration += 1;
 
     const { code, platform, systemTimeZone, systemServerUrl, systemClientVersion, systemWxClientVersion, systemDeviceInfo } = config;
+    ranchAccountKey = String(config.accountKey || config.accountId || '');
+    configureAccountLedger(String(config.accountKey || ''));
 
     if (systemTimeZone !== undefined) updateRuntimeConfig({ timeZone: systemTimeZone });
     if (systemServerUrl !== undefined) updateRuntimeConfig({ serverUrl: String(systemServerUrl || '') });
@@ -730,13 +988,22 @@ async function startBot(config: any): Promise<void> {
     networkEvents.on('kickout', onKickout);
     networkEvents.off('ranchBookReward', onRanchBookReward);
     networkEvents.on('ranchBookReward', onRanchBookReward);
+    networkEvents.on('illustratedRewardRedDot', onFarmRewardRedDot);
     networkEvents.off('ranchFacilitiesChanged', onRanchFacilitiesChanged);
     networkEvents.on('ranchFacilitiesChanged', onRanchFacilitiesChanged);
 
     const generation = runtimeGeneration;
     const canContinueLogin = (): boolean => isRunning && !shutdownStarted && generation === runtimeGeneration;
+    let verifyingIdentity = false;
     const onLoginSuccess = async (): Promise<void> => {
-        if (!canContinueLogin() || loginReady) return;
+        if (!canContinueLogin() || loginReady || verifyingIdentity) return;
+        if (config.platform === 'wx') {
+            verifyingIdentity = true;
+            const verified = await verifyWxIdentity();
+            verifyingIdentity = false;
+            if (!canContinueLogin()) return;
+            if (!verified) { await stopBot(); return; }
+        }
         loginReady = true;
         ranchAutomation.resetSchedule();
         if (onSellGain) {
@@ -753,11 +1020,13 @@ async function startBot(config: any): Promise<void> {
             networkEvents.off('farmHarvested', onFarmHarvested);
         }
         onFarmHarvested = async () => {
-            if (harvestSellRunning) return;
+            if (harvestSellRunning || automationIsPaused()) return;
             if (!getAutomation().sell) return;
             harvestSellRunning = true;
             try {
-                await runExclusiveAutomationTask('harvest_sell', sellAllFruits);
+                await runExclusiveAutomationTask('harvest_sell', async () => {
+                    if (!automationIsPaused()) await sellAllFruits();
+                });
             } catch (e: any) {
                 log('仓库', `收获后自动出售失败: ${e.message}`, { module: 'warehouse', event: '收获后出售', result: 'error' });
             } finally {
@@ -776,8 +1045,10 @@ async function startBot(config: any): Promise<void> {
         }
         onDogSkillGiftPending = (count: any) => {
             const pendingCount = Math.max(0, toNum(count));
-            if (pendingCount <= 0 || !loginReady) return;
-            runExclusiveAutomationTask('dog_skill_gifts', () => checkAndClaimDogSkillGifts(pendingCount)).catch(() => null);
+            if (pendingCount <= 0 || !loginReady || automationIsPaused()) return;
+            runExclusiveAutomationTask('dog_skill_gifts', async () => {
+                if (!automationIsPaused()) await checkAndClaimDogSkillGifts(pendingCount);
+            }).catch(() => null);
         };
         networkEvents.on('dogSkillGiftPending', onDogSkillGiftPending);
 
@@ -821,16 +1092,21 @@ async function startBot(config: any): Promise<void> {
             startBusinessLoops();
             syncStatus();
             await activateHostedSession();
+            if (canContinueLogin()) queueMapleDailyShare();
             return;
         }
         resetSessionGains();
         await activateHostedSession();
 
         // 登录成功后启动各模块
-        await runExclusiveAutomationTask('invite_codes', processInviteCodes);
+        await runExclusiveAutomationTask('invite_codes', async () => {
+            if (!automationIsPaused()) await processInviteCodes();
+        });
         if (!canContinueLogin()) return;
-        if (getAutomation().fertilizer_gift) {
-            await runExclusiveAutomationTask('fertilizer_gifts_login', openFertilizerGiftPacksSilently).catch(() => 0);
+        if (!automationIsPaused() && getAutomation().fertilizer_gift) {
+            await runExclusiveAutomationTask('fertilizer_gifts_login', async () => {
+                if (!automationIsPaused()) await openFertilizerGiftPacksSilently();
+            }).catch(() => null);
             if (!canContinueLogin()) return;
         }
 
@@ -848,6 +1124,7 @@ async function startBot(config: any): Promise<void> {
 }
 
 function detachRuntimeListeners(): void {
+    networkEvents.off('illustratedRewardRedDot', onFarmRewardRedDot);
     networkEvents.off('kickout', onKickout);
     if (onDisconnected) {
         networkEvents.off('disconnected', onDisconnected);
@@ -877,9 +1154,11 @@ function detachRuntimeListeners(): void {
 
 function quiesceBot(reason: string, detach = false): void | Promise<void> {
     shutdownStarted = true;
+    farmRewardTask = null;
     runtimeGeneration += 1;
     isRunning = false;
     loginReady = false;
+    businessLoopsReady = false;
     stopUnifiedScheduler();
     stopFarmCheckLoop();
     stopFriendCheckLoop();
@@ -941,8 +1220,12 @@ function onKickout(payload: any): void {
 }
 
 // 处理来自 Admin 面板的直接调用请求 (如: 购买种子、开关设置等)
+const taskJournal = require('../models/task-journal');
+taskJournal.recoverInterruptedTasks(process.env.FARM_ACCOUNT_ID || '');
+const journalMethods = new Set(['placeTravelItem','sendTravelInvite','unlockTravelPass','claimTravelPass','claimTravelInitialItem','claimTravelLetter','claimTravelSettle','buyTravelFood','unlockTravelCard','withdrawTravelDog','deployTravelDog','purchaseRareShop','applyCloseFriend','acceptCloseFriend','rejectCloseFriend','dissolveCloseFriend','setCloseFriendRemark','claimCloseFriendReward']);
 async function handleApiCall(msg: any): Promise<void> {
     const { id, method, args } = msg;
+
     let result: any = null;
     let error: { message: string; code?: string | number; errorMessage?: string; name?: string } | string | null = null;
 
@@ -954,7 +1237,7 @@ async function handleApiCall(msg: any): Promise<void> {
             if (!isRunning || shutdownStarted || !loginReady) {
                 throw new Error('账号未连接');
             }
-            await runExclusiveAutomationTask(`api:${method}`, async () => {
+            const executeApi = async () => {
                 if (!loginReady || shutdownStarted) throw new Error('账号未连接');
                 switch (method) {
                 case 'getRanchState':
@@ -1087,9 +1370,14 @@ async function handleApiCall(msg: any): Promise<void> {
                     break;
                 case 'deployDog':
                     result = await require('../services/pets').deployDog(args[0]);
+                    releasePetGuard();
                     break;
                 case 'withdrawDog':
                     result = await require('../services/pets').withdrawDog();
+                    releasePetGuard();
+                    break;
+                case 'runPetAutoFeed':
+                    result = await require('../services/pet-auto-feed').runPetAutoFeed(() => loginReady);
                     break;
                 case 'useDogFood':
                     result = await require('../services/pets').useDogFood(args[0], args[1], args[2]);
@@ -1104,7 +1392,9 @@ async function handleApiCall(msg: any): Promise<void> {
                     break;
                 }
                 case 'doFarmOp':
-                    result = await runFarmOperation(args[0], args[1], args[2] === true); // opType, optional targetLandId
+                    result = await runExclusiveAutomationTask('manual_farm_operation', () => args[0] === 'remove'
+                        ? require('../services/farm/remove').removeSelectedFarmPlants(args[1])
+                        : runFarmOperation(args[0], args[1], args[2] === true));
                     break;
                 case 'fertilizeOwnLand':
                     result = await fertilizeOwnLand(args[0], args[1]);
@@ -1137,11 +1427,23 @@ async function handleApiCall(msg: any): Promise<void> {
                 case 'getActivityDirectorySnapshot':
                     result = await require('../services/activity-center').getActivityDirectorySnapshot();
                     break;
+                case 'redeemGiftCode':
+                    result = await require('../services/gift-code').redeemGiftCode(args[0]);
+                    break;
                 case 'getMapleMarketOverview':
                     result = await require('../services/activity-center').getMapleMarketOverview();
                     break;
                 case 'getMapleMarketPurchaseRecords':
                     result = await require('../services/activity-center').getMapleMarketPurchaseRecords();
+                    break;
+                case 'getMapleFriendShopQuotes':
+                    result = await require('../services/activity-center').getMapleFriendShopQuotes(args[0]);
+                    break;
+                case 'sellMapleMarketPotatoes':
+                    result = await require('../services/activity-center').sellMapleMarketPotatoes(args[0], args[1], args[2]);
+                    break;
+                case 'claimMapleMarketCommission':
+                    result = await require('../services/activity-center').claimMapleMarketCommission();
                     break;
                 case 'claimMapleMarketSeeds':
                     result = await require('../services/activity-center').claimMapleMarketSeeds();
@@ -1293,6 +1595,12 @@ async function handleApiCall(msg: any): Promise<void> {
                 case 'operateAutumnActivity':
                     result = await require('../services/autumn-activities').operateAutumnActivity(args[0], args[1], args[2]);
                     break;
+                case 'getFarmShops':
+                    result = await require('../services/commerce').getFarmShops();
+                    break;
+                case 'purchaseFarmShopProduct':
+                    result = await require('../services/commerce').purchaseFarmShopProduct(args[0], args[1], args[2], args[3]);
+                    break;
                 case 'getPropsShop':
                     result = await require('../services/commerce').getPropsShop();
                     break;
@@ -1311,13 +1619,101 @@ async function handleApiCall(msg: any): Promise<void> {
                 case 'purchaseMysteryOffer':
                     result = await require('../services/commerce').purchaseMysteryOffer(args[0]);
                     break;
+                case 'getTravelActivity':
+                    result = await require('../services/activity-center').getTravelActivity();
+                    break;
+                case 'getTravelMap':
+                    result = await require('../services/activity-center').getTravelMap();
+                    break;
+                case 'getTravelDiaries':
+                    result = await require('../services/activity-center').getTravelDiaries();
+                    break;
+                case 'getTravelPass':
+                    result = await require('../services/activity-center').getTravelPass();
+                    break;
+                case 'getTravelCardHolders':
+                    result = await require('../services/activity-center').getTravelCardHolders(...args);
+                    break;
+                case 'unlockTravelPass':
+                    result = await require('../services/activity-center').unlockTravelPass(process.env.FARM_ACCOUNT_ID, ...args);
+                    break;
+                case 'claimTravelPass':
+                    result = await require('../services/activity-center').claimTravelPass(process.env.FARM_ACCOUNT_ID, ...args);
+                    break;
+                case 'placeTravelItem':
+                    result = await require('../services/activity-center').placeTravelItem(process.env.FARM_ACCOUNT_ID, ...args);
+                    break;
+                case 'sendTravelInvite':
+                    result = await require('../services/activity-center').sendTravelInvite(process.env.FARM_ACCOUNT_ID, ...args);
+                    break;
+                case 'claimTravelInitialItem':
+                    result = await require('../services/activity-center').claimTravelInitialItem(process.env.FARM_ACCOUNT_ID, ...args);
+                    break;
+                case 'claimTravelLetter':
+                    result = await require('../services/activity-center').claimTravelLetter(process.env.FARM_ACCOUNT_ID, ...args);
+                    break;
+                case 'claimTravelSettle':
+                    result = await require('../services/activity-center').claimTravelSettle(process.env.FARM_ACCOUNT_ID, ...args);
+                    break;
+                case 'buyTravelFood':
+                    result = await require('../services/activity-center').buyTravelFood(process.env.FARM_ACCOUNT_ID, ...args);
+                    break;
+                case 'unlockTravelCard':
+                    result = await require('../services/activity-center').unlockTravelCard(process.env.FARM_ACCOUNT_ID, ...args);
+                    break;
+                case 'withdrawTravelDog':
+                    result = await require('../services/activity-center').withdrawTravelDog(process.env.FARM_ACCOUNT_ID, ...args);
+                    break;
+                case 'deployTravelDog':
+                    result = await require('../services/activity-center').deployTravelDog(process.env.FARM_ACCOUNT_ID, ...args);
+                    break;
+                case 'getCloseFriendOverview':
+                    result = await require('../services/close-friend').getCloseFriendOverview({ force: args[0] === true });
+                    break;
+                case 'applyCloseFriend':
+                    result = await require('../services/close-friend').applyCloseFriend(...args);
+                    break;
+                case 'acceptCloseFriend':
+                    result = await require('../services/close-friend').acceptCloseFriend(...args);
+                    break;
+                case 'rejectCloseFriend':
+                    result = await require('../services/close-friend').rejectCloseFriend(...args);
+                    break;
+                case 'dissolveCloseFriend':
+                    result = await require('../services/close-friend').dissolveCloseFriend(...args);
+                    break;
+                case 'setCloseFriendRemark':
+                    result = await require('../services/close-friend').setCloseFriendRemark(...args);
+                    break;
+                case 'claimCloseFriendReward':
+                    result = await require('../services/close-friend').claimCloseFriendReward(...args);
+                    break;
+                case 'markCloseFriendInteractionsViewed':
+                    result = await require('../services/close-friend').markInteractionsViewed(...args);
+                    break;
+                case 'markCloseFriendApplicationsViewed':
+                    result = await require('../services/close-friend').markApplicationsViewed(...args);
+                    break;
+                case 'getRareShop':
+                    result = await require('../services/rare-shop').getShopInfo(...args);
+                    break;
+                case 'purchaseRareShop':
+                    result = await require('../services/rare-shop').buySlot(...args);
+                    break;
+                case 'getFriendRankings':
+                    result = await require('../services/friend-rankings').getFriendRankings();break;
+                case 'readNextRankingCareers':
+                    result = await require('../services/friend-rankings').readNextRankingCareers();break;
                 case 'getSchedulers':
+                    await persistRoutineSnapshot();
                     result = getSchedulerRegistrySnapshot();
                     break;
                 default:
                     error = 'Unknown method';
                 }
-            });
+            };
+            await runExclusiveAutomationTask(`api:${method}`, () => journalMethods.has(method)
+                ? require('../utils/operation-receipt').runTrackedTask(process.env.FARM_ACCOUNT_ID, method, executeApi) : executeApi());
         }
     } catch (e: any) {
         error = {
@@ -1331,12 +1727,12 @@ async function handleApiCall(msg: any): Promise<void> {
     sendToMaster({ type: 'api_response', id, result, error });
 }
 
-async function getDailyGiftOverview(propagateErrors: boolean = false): Promise<any> {
+async function getDailyGiftOverview(propagateErrors: boolean = false, cachedOnly: boolean = false): Promise<any> {
     const auto = getAutomation() || {};
-    const task = getTaskDailyStateLikeApp
+    const task = !cachedOnly && getTaskDailyStateLikeApp
         ? await getTaskDailyStateLikeApp(propagateErrors)
         : (getTaskClaimDailyState ? getTaskClaimDailyState() : { doneToday: false, lastClaimAt: 0 });
-    const growthTask = getGrowthTaskStateLikeApp
+    const growthTask = !cachedOnly && getGrowthTaskStateLikeApp
         ? await getGrowthTaskStateLikeApp(propagateErrors)
         : { doneToday: false, completedCount: 0, totalCount: 0, tasks: [] };
     const email = getEmailDailyState ? getEmailDailyState() : { doneToday: false, lastCheckAt: 0 };
@@ -1348,6 +1744,7 @@ async function getDailyGiftOverview(propagateErrors: boolean = false): Promise<a
     return {
         date: getSystemDateKey(),
         timeZone: CONFIG.timeZone,
+        tasks: Array.isArray(task.tasks) ? task.tasks : [],
         growth: {
             key: 'growth_task',
             label: '成长任务',
@@ -1418,6 +1815,13 @@ async function getDailyGiftOverview(propagateErrors: boolean = false): Promise<a
     };
 }
 
+let nextRoutineSnapshotAt = 0;
+async function persistRoutineSnapshot(): Promise<void> {
+    if (!loginReady || !process.env.FARM_ACCOUNT_ID) return;
+    const snapshot = await getDailyGiftOverview(false, true);
+    require('../models/routine-snapshots').saveRoutineSnapshot(process.env.FARM_ACCOUNT_ID, snapshot);
+}
+
 function syncStatus(force: boolean = false): void {
     if (!process.send && !parentPort) return;
 
@@ -1437,7 +1841,8 @@ function syncStatus(force: boolean = false): void {
     const fullStats = require('../services/stats').getStats(statusData, userState, connected, limits);
     const nowMs = Date.now();
     const farmRemainSec = Math.max(0, Math.ceil((Number(nextFarmRunAt || 0) - nowMs) / 1000));
-    const friendRemainSec = Math.max(0, Math.ceil((Number(nextFriendRunAt || 0) - nowMs) / 1000));
+    const friendDeadline = nextFriendDeadline();
+    const friendRemainSec = Number.isFinite(friendDeadline) ? Math.max(0, Math.ceil((friendDeadline - nowMs) / 1000)) : 0;
     const visitStrategy = require('../services/friend/visit-strategy');
     const friendQuiet = !!visitStrategy.inFriendQuietHours();
     const farmQuiet = !!visitStrategy.inFarmQuietHours();
@@ -1454,12 +1859,48 @@ function syncStatus(force: boolean = false): void {
 
     fullStats.ranchNextChecks = connected ? ranchAutomation.getPatrolStatus(ranchDeferredUntil) : null;
     fullStats.automation = getAutomation();
+    const mapleEnabled = ['maple_auto_share', 'maple_auto_claim_seeds', 'maple_auto_claim_commission']
+        .some(key => fullStats.automation[key] === true);
+    const mapleDoneToday = lastMapleShareDate === getSystemDateKey() && fullStats.automation.maple_auto_claim_commission !== true;
+    const maplePaused = automationIsPaused();
+    fullStats.automationPausedUntil = maplePaused ? automationPausedUntil : 0;
+    fullStats.mapleTask = {
+        ...mapleTaskStatus,
+        state: !connected ? 'offline'
+            : !mapleEnabled ? 'disabled'
+                : maplePaused ? 'paused'
+                    : mapleShareQueued ? 'running'
+                        : mapleDoneToday ? 'done' : 'waiting',
+        nextCheckAt: !connected || !mapleEnabled ? null
+            : maplePaused ? automationPausedUntil
+                : mapleDoneToday || !nextMapleShareCheckAt ? null : nextMapleShareCheckAt,
+    };
     fullStats.preferredSeed = getPreferredSeed();
     fullStats.levelProgress = expProgress;
     fullStats.levelForecast = require('../services/level-forecast').getLevelForecast(
         userState, expProgress, fullStats, fullStats.automation, farmQuiet,
     );
+    if (connected && !noticeQueued && Date.now() >= nextNoticeAt && (getAutomation().daily_report || getAutomation().activity_deadline_notify)) {
+        noticeQueued=true;nextNoticeAt=Date.now()+10*60_000;
+        const generation = runtimeGeneration;
+        void require('../services/routine-notices').buildRoutineNotices(getAutomation(),fullStats)
+            .then((candidates:any[])=>{
+                if (!loginReady || generation !== runtimeGeneration) return;
+                const options = getAutomation();
+                for (const candidate of candidates) {
+                    if (candidate.type === 'dailyReport' && !options.daily_report) continue;
+                    if (candidate.type === 'activityDeadline' && !options.activity_deadline_notify) continue;
+                    sendToMaster({type:'push_notify',candidates:[candidate]});
+                }
+            })
+            .catch(()=>{}).finally(()=>{noticeQueued=false;});
+    }
+    if (connected && Date.now() >= nextRoutineSnapshotAt) {
+        nextRoutineSnapshotAt = Date.now() + 30_000;
+        void persistRoutineSnapshot().catch(() => logWarn('任务', '日常任务状态保存失败，请检查本地数据库', {module:'task',event:'任务状态保存'}));
+    }
     fullStats.configRevision = appliedConfigRevision;
+    if (!force && require('../models/runtime-preferences').readRuntimePreferences().lowMemory && Date.now()-lastStatusSentAt<30_000) return;
     const hash = JSON.stringify(fullStats);
     const now = Date.now();
     if (force || hash !== lastStatusHash || now - lastStatusSentAt > 8000) {

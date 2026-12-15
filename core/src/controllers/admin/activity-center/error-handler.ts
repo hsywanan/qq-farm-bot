@@ -72,6 +72,7 @@ const ACTIVITY_ERROR_MESSAGES: Record<string, string> = {
     WEATHER_RESEARCH_LOCKED: '请先完成前置气象研究节点',
     INSUFFICIENT_LIGHTNING_BADGES: '雷电徽章不足',
     '1034007': '活动天气瓶已达到限购次数',
+    '1034181': '游戏服务器判定该商品已达到购买上限',
     '1033014': '当前已有特殊天气，暂时无法召唤降雨',
     '1000019': '雷电徽章不足，无法推进研究',
     '1034018': '天气采集瓶不足，无法采集',

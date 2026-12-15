@@ -489,6 +489,7 @@ function itemDescription(item: any): string {
                         <img
                           v-if="item.image && !imageErrors[item.seedId]"
                           v-lazy-src="item.image"
+                          alt=""
                           class="h-8 w-8 object-contain"
                           loading="lazy"
                           decoding="async"
@@ -555,6 +556,7 @@ function itemDescription(item: any): string {
                 <img
                   v-if="item.image && !imageErrors[item.seedId]"
                   v-lazy-src="item.image"
+                  alt=""
                   class="h-10 w-10 object-contain"
                   loading="lazy"
                   decoding="async"
@@ -638,6 +640,7 @@ function itemDescription(item: any): string {
                         <img
                           v-if="item.image && !imageErrors[item.id]"
                           v-lazy-src="item.image"
+                          alt=""
                           class="h-8 w-8 object-contain"
                           loading="lazy"
                           decoding="async"
@@ -683,6 +686,7 @@ function itemDescription(item: any): string {
                 <img
                   v-if="item.image && !imageErrors[item.id]"
                   v-lazy-src="item.image"
+                  alt=""
                   class="h-10 w-10 object-contain"
                   loading="lazy"
                   decoding="async"
@@ -755,6 +759,7 @@ function itemDescription(item: any): string {
                         <img
                           v-if="item.image && !imageErrors[item.id]"
                           v-lazy-src="item.image"
+                          alt=""
                           class="h-8 w-8 object-contain"
                           loading="lazy"
                           decoding="async"
@@ -811,6 +816,7 @@ function itemDescription(item: any): string {
                 <img
                   v-if="item.image && !imageErrors[item.id]"
                   v-lazy-src="item.image"
+                  alt=""
                   class="h-10 w-10 object-contain"
                   loading="lazy"
                   decoding="async"

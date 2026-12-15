@@ -7,18 +7,48 @@ export {};
  * daily-gifts, accounts start/stop, farm operate, analytics, plant-blacklist.
  */
 
-const { getLevelExpProgress } = require('../../config/gameConfig');
+const { getLevelExpProgress, getItemById } = require('../../config/gameConfig');
 const store = require('../../models/store');
+const { readAccountLedger } = require('../../services/account-ledger');
+const { accountSessionKey } = require('../../session/ipc');
+const { formatSystemDateTime24 } = require('../../utils/utils');
 
 const {
     createAuthRequired,
     getAccId,
+    getAccountList,
     handleApiError,
     resolveAccId,
+    panelActorId,
+    userOwnsAccount,
 } = require('./middleware');
 
 function mountFarmRoutes(app: Application, ctx: AdminContext): void {
     const authRequired = createAuthRequired(ctx);
+
+    app.get('/api/account-ledger', (req: Request, res: Response) => {
+        const id = getAccId(ctx, req);
+        const account = getAccountList(ctx).find((entry: { id: string }) => String(entry.id) === id);
+        if (!account) return res.status(404).json({ ok: false, error: '账号不存在' });
+
+        const day = req.query.day;
+        if (day !== undefined && (typeof day !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(day)
+            || !Number.isFinite(Date.parse(day)) || new Date(day).toISOString().slice(0, 10) !== day)) {
+            return res.status(400).json({ ok: false, error: '日期格式无效' });
+        }
+        try {
+            res.set('Cache-Control', 'no-store');
+            const ledger = readAccountLedger(accountSessionKey(account), day);
+            const withName = (item: { id: number; count: string }) => ({ ...item, name: getItemById(item.id)?.name || '' });
+            const entries = ledger.entries.map(entry => ({
+                ...entry, localTime: formatSystemDateTime24(Date.parse(entry.time)),
+                income: entry.income.map(withName), expense: entry.expense.map(withName),
+            }));
+            return res.json({ ok: true, data: { ...ledger, entries } });
+        } catch (error: any) {
+            return handleApiError(res, error);
+        }
+    });
 
     // API: 完整状态
     app.get('/api/status', async (req: Request, res: Response) => {
@@ -441,6 +471,16 @@ function mountFarmRoutes(app: Application, ctx: AdminContext): void {
         }
     });
 
+    app.post('/api/pets/auto-feed/run', async (req: Request, res: Response) => {
+        const id = getAccId(ctx, req);
+        if (!id) return res.status(400).json({ ok: false, error: 'Missing x-account-id' });
+        try {
+            res.json({ ok: true, data: await ctx.provider.runPetAutoFeed(id) });
+        } catch (error: any) {
+            handleApiError(res, error);
+        }
+    });
+
     // API: 使用狗粮。worker 调用经真实抓包确认的 DogService.AddFood（游戏内狗盆确认行为）。
     app.post('/api/pets/food/use', async (req: Request, res: Response) => {
         const id = getAccId(ctx, req);
@@ -536,8 +576,11 @@ function mountFarmRoutes(app: Application, ctx: AdminContext): void {
     app.post('/api/accounts/:id/start', async (req: Request, res: Response) => {
         try {
             const accountId = resolveAccId(ctx, req.params.id);
+            if (!userOwnsAccount(ctx, panelActorId(req), accountId)) {
+                return res.status(404).json({ ok: false, error: 'Account not found' });
+            }
 
-            const ok = await ctx.provider.startAccount(accountId);
+            const ok = await ctx.provider.startAccount(accountId, true);
             if (!ok) {
                 return res.status(404).json({ ok: false, error: 'Account not found' });
             }
@@ -551,6 +594,9 @@ function mountFarmRoutes(app: Application, ctx: AdminContext): void {
     app.post('/api/accounts/:id/stop', async (req: Request, res: Response) => {
         try {
             const accountId = resolveAccId(ctx, req.params.id);
+            if (!userOwnsAccount(ctx, panelActorId(req), accountId)) {
+                return res.status(404).json({ ok: false, error: 'Account not found' });
+            }
 
             const ok = await ctx.provider.stopAccount(accountId);
             if (!ok) {
@@ -597,8 +643,9 @@ function mountFarmRoutes(app: Application, ctx: AdminContext): void {
         if (!id) return res.status(400).json({ ok: false });
 
         try {
-            const { opType, landId } = req.body; // 'harvest', 'clear', 'plant', 'all'; landId 用于单点务农
-            const data = await ctx.provider.doFarmOp(id, opType, landId);
+            const { opType, landId, landIds } = req.body;
+            const targets = opType === 'remove' ? landIds ?? landId : landId;
+            const data = await ctx.provider.doFarmOp(id, opType, targets);
             res.json({ ok: true, data });
         } catch (e: any) {
             handleApiError(res, e);

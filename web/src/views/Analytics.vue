@@ -11,6 +11,7 @@ import { usePlantBlacklistStore } from '@/stores/plant-blacklist'
 import { useSettingStore } from '@/stores/setting'
 import { useStatusStore } from '@/stores/status'
 import { useToastStore } from '@/stores/toast'
+import FarmCalculators from '@/components/FarmCalculators.vue'
 import ConfigManage from '@/views/ConfigManage.vue'
 
 const accountStore = useAccountStore()
@@ -29,7 +30,7 @@ const sortKey = ref('exp')
 const imageErrors = ref<Record<string | number, boolean>>({})
 const batchLoading = ref(false)
 
-type AnalysisTab = 'strategy' | 'blacklist' | 'seeds' | 'fruits' | 'items'
+type AnalysisTab = 'strategy' | 'blacklist' | 'seeds' | 'fruits' | 'items' | 'calculators'
 type ConfigSection = 'seeds' | 'fruits' | 'items'
 
 const activeTab = ref<AnalysisTab>('strategy')
@@ -302,10 +303,12 @@ function getSeedNameById(seedId: number) {
       <NTab v-for="tab in configTabs" :key="tab.key" :name="tab.key">
         <span class="inline-flex items-center gap-2"><span :class="tab.icon" />{{ tab.label }}</span>
       </NTab>
+      <NTab name="calculators"><span class="inline-flex items-center gap-2"><span class="i-carbon-calculator" />计算器</span></NTab>
     </PageTabs>
 
     <div>
-      <div v-if="activeTab === 'strategy'" class="space-y-4">
+      <FarmCalculators v-if="activeTab === 'calculators'" />
+      <div v-else-if="activeTab === 'strategy'" class="space-y-4">
         <div class="overflow-hidden border farm-card border-blue-200 rounded-2xl from-blue-50 to-indigo-50 bg-gradient-to-r shadow-md dark:border-blue-800 dark:from-blue-900/20 dark:to-indigo-900/20">
           <div class="p-4">
             <div class="flex items-center justify-between">
@@ -330,6 +333,7 @@ function getSeedNameById(seedId: number) {
                 <img
                   v-if="currentStrategyBestPlant.image && !imageErrors[currentStrategyBestPlant.seedId]"
                   :src="currentStrategyBestPlant.image"
+                  alt=""
                   class="h-10 w-10 object-contain"
                   loading="lazy"
                   @error="imageErrors[currentStrategyBestPlant.seedId] = true"
@@ -419,6 +423,7 @@ function getSeedNameById(seedId: number) {
                         <img
                           v-if="getStrategyBestPlant(strategy.key)?.image && !imageErrors[getStrategyBestPlant(strategy.key)?.seedId]"
                           :src="getStrategyBestPlant(strategy.key)?.image"
+                          alt=""
                           class="h-8 w-8 object-contain"
                           loading="lazy"
                           @error="imageErrors[getStrategyBestPlant(strategy.key)?.seedId] = true"
@@ -516,6 +521,7 @@ function getSeedNameById(seedId: number) {
                   <img
                     v-if="list.find(i => i.seedId === seedId)?.image"
                     :src="list.find(i => i.seedId === seedId)?.image"
+                    alt=""
                     class="h-8 w-8 object-contain"
                     loading="lazy"
                   >

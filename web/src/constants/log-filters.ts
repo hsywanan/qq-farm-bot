@@ -15,6 +15,7 @@ export const LOG_MODULES: LogFilterOption[] = [
   { label: '农场', value: 'farm' },
   { label: '牧场', value: 'ranch' },
   { label: '任务', value: 'task' },
+  { label: '通知', value: 'notification' },
   { label: '系统', value: 'system' },
 ]
 
@@ -57,10 +58,14 @@ export const PARENT_MODULE_QUERY: Record<string, string> = {
   ranch: 'ranch',
   task: 'task',
   system: 'system',
+  notification: 'notification',
 }
 
 export const LOG_EVENTS: LogFilterOption[] = [
   { label: '所有事件', value: '' },
+  { label: '面板通知', value: 'notification_inbox' },
+  { label: '消息推送', value: 'notification_push' },
+  { label: '下线提醒', value: 'notification_offline' },
   { label: '农场巡查', value: 'farm_cycle' },
   { label: '收获作物', value: 'harvest_crop' },
   { label: '清理枯株', value: 'remove_plant' },
@@ -88,6 +93,7 @@ export const LOG_EVENTS: LogFilterOption[] = [
   { label: '牧场巡查', value: 'ranch_automation' },
   { label: '购买牧场商品', value: 'ranch_buy' },
   { label: '放养幼崽', value: 'ranch_place' },
+  { label: '牧场轮养', value: 'ranch_rotation' },
   { label: '补充牧草', value: 'ranch_addGrass' },
   { label: '填充罐头', value: 'ranch_useCan' },
   { label: '牧场罐头喂养', value: 'ranch_feed' },

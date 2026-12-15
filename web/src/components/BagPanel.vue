@@ -789,6 +789,8 @@ useIntervalFn(loadBag, 60000)
               } : null"
               :role="batchMode && isBatchEligible(item) ? 'checkbox' : undefined"
               :aria-checked="batchMode && isBatchEligible(item) ? selectedForBatch.has(itemKey(item)) : undefined"
+              :tabindex="batchMode && isBatchEligible(item) ? 0 : undefined"
+              @keydown.space.prevent="batchMode && toggleBatchSelection(item)"
               @click="batchMode && toggleBatchSelection(item)"
             >
               <!-- 右上角只在批量模式下出现：可选项显示复选框，不可选项写明原因 -->
@@ -1046,7 +1048,8 @@ useIntervalFn(loadBag, 60000)
   place-items: center;
   border-radius: 999px;
   color: #fff;
-  background: var(--ui-warning-fill);
+  background: var(--ui-warning-soft);
+  color: var(--ui-ink);
   box-shadow: 0 0 0 2px var(--ui-surface-strong);
   font-size: 12px;
 }

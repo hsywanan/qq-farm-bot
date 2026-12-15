@@ -3,6 +3,7 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const { getDataFile, ensureDataDir } = require('../config/runtime-paths');
 const security = require('./auth-security');
+const { writeJsonFileAtomic } = require('../services/json-db');
 
 const ADMIN_FILE: string = getDataFile('admin.json');
 
@@ -28,19 +29,31 @@ function normalizeAdmin(raw: any): AdminRecord | null {
 function saveAdmin(): void {
     ensureDataDir();
     if (!admin) return;
-    fs.writeFileSync(ADMIN_FILE, JSON.stringify({ admin }, null, 2), 'utf8');
+    writeJsonFileAtomic(ADMIN_FILE, { admin });
 }
 
 function loadAdmin(): AdminRecord {
     ensureDataDir();
     if (admin) return admin;
-    try {
-        if (fs.existsSync(ADMIN_FILE)) {
-            const data = JSON.parse(fs.readFileSync(ADMIN_FILE, 'utf8'));
-            admin = normalizeAdmin(data?.admin || data);
+    if (fs.existsSync(ADMIN_FILE)) {
+        const data = JSON.parse(fs.readFileSync(ADMIN_FILE, 'utf8'));
+        admin = normalizeAdmin(data?.admin || data);
+        if (!admin) throw new Error('管理员配置无效，请先恢复备份');
+        if (!admin.mustChangePassword && security.verifyPassword('admin', admin.password)) {
+            admin.mustChangePassword = true;
+            saveAdmin();
         }
-    } catch {
-        admin = null;
+    }
+    const initialPassword = process.env.FARM_ADMIN_INITIAL_PASSWORD;
+    if (initialPassword && (!admin || admin.mustChangePassword)) {
+        const validation = security.validatePasswordStrength(initialPassword);
+        if (!validation.valid || initialPassword.toLowerCase() === 'admin') throw new Error('管理员初始化密码不符合要求');
+        admin = {
+            username: admin?.username || 'admin',
+            password: security.hashPassword(initialPassword),
+            createdAt: admin?.createdAt || Date.now(),
+        };
+        saveAdmin();
     }
     if (!admin) {
         admin = {
@@ -88,17 +101,34 @@ function validateAdmin(username: string, password: string, ip: string = 'unknown
     return getAdminInfo();
 }
 
-function changePassword(oldPassword: string, newPassword: string): { ok: boolean; error?: string; message?: string } {
+function changeCredentials(oldPassword: string, newPassword: string, newUsername: string, reservedNames: string[] = []) {
     const current = loadAdmin();
     if (!security.verifyPassword(oldPassword, current.password)) return { ok: false, error: '当前密码错误' };
-    const validation = security.validatePasswordStrength(newPassword);
-    if (!validation.valid) return { ok: false, error: validation.errors.join('；') };
-    current.password = security.hashPassword(newPassword);
-    delete current.mustChangePassword;
-    saveAdmin();
-    return { ok: true, message: '密码修改成功' };
+    const username = newUsername.trim().toLowerCase();
+    if (username && (!/^[a-z0-9][a-z0-9_.-]{2,31}$/.test(username) || reservedNames.includes(username))) {
+        return { ok: false, error: '用户名须为 3–32 位字母、数字、点、下划线或连字符，且不能与现有用户重复' };
+    }
+    if (!newPassword && (!username || username === current.username)) return { ok: false, error: '请输入新的用户名或密码' };
+    if (!newPassword && current.mustChangePassword) return { ok: false, error: '请同时修改默认密码' };
+    if (newPassword) {
+        const validation = security.validatePasswordStrength(newPassword);
+        if (!validation.valid) return { ok: false, error: validation.errors.join('；') };
+    }
+    const updated = {
+        ...current,
+        username: username || current.username,
+        password: newPassword ? security.hashPassword(newPassword) : current.password,
+        mustChangePassword: newPassword ? undefined : current.mustChangePassword,
+    };
+    writeJsonFileAtomic(ADMIN_FILE, { admin: updated });
+    admin = updated;
+    return { ok: true, message: '管理员登录凭据已更新' };
+}
+
+function changePassword(oldPassword: string, newPassword: string) {
+    return changeCredentials(oldPassword, newPassword, '');
 }
 
 loadAdmin();
 
-module.exports = { getAdminInfo, getCredentialFingerprint, validateAdmin, changePassword };
+module.exports = { getAdminInfo, getCredentialFingerprint, validateAdmin, changePassword, changeCredentials };

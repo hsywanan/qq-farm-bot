@@ -51,7 +51,7 @@ async function getSolarCalendar() {
         }),
     };
 }
-async function perform(action: string, input: any) {
+async function perform(action: string, input: any, canRun: () => boolean = () => true) {
     if (!['claim', 'answer', 'season'].includes(action)) throw new Error('未知的节令操作');
     const id = Number(input.id);
     if (!Number.isSafeInteger(id) || id <= 0) throw new Error('节令编号无效');
@@ -72,6 +72,7 @@ async function perform(action: string, input: any) {
         }
         method = action === 'claim' ? 'ClaimSolarTermsV2' : 'AnswerSolarTerms';
     }
+    if (!canRun()) throw Object.assign(new Error('节令自动操作已取消'),{code:'SOLAR_AUTOMATION_CANCELLED'});
     const reply = await rpc(method, params);
     const updated = action === 'season' ? reply.updated_season : reply.updated_event;
     if (!updated || toNum(updated.id) !== id) throw new Error('操作回包不完整，请刷新确认结果，勿重复提交');
@@ -79,8 +80,8 @@ async function perform(action: string, input: any) {
     try { return { ...result, calendar: await getSolarCalendar() }; }
     catch { return { ...result, calendar: null, refreshRequired: true }; }
 }
-function operateSolarCalendar(action: string, input: any = {}) {
-    const operation = tail.then(() => perform(action, input));
+function operateSolarCalendar(action: string, input: any = {}, canRun: () => boolean = () => true) {
+    const operation = tail.then(() => perform(action, input, canRun));
     tail = operation.catch(() => {});
     return operation;
 }

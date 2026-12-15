@@ -27,6 +27,7 @@ export interface MallGoodsDto {
   isFree: boolean
   limit: PurchaseLimitDto | null
   isLimited: boolean
+  batchMax?: number
   discountText: string
   isDiscounted: boolean
   discountEndTime: number
@@ -38,6 +39,7 @@ export interface MallGoodsDto {
 
 export interface MallCatalogDto {
   shopId?: number
+  unavailableShops?: string[]
   membership?: { isSvip: boolean, remainingDays: number } | null
   slotType: number
   subSlotType: number
@@ -126,23 +128,23 @@ export const useCommerceStore = defineStore('commerce', () => {
     }
   }
 
-  async function fetchMall(accountId: string, slotType = 1, propsShop = false) {
+  async function fetchMall(accountId: string, slotType = 1, shop?: 'shops' | 'props') {
     const id = String(accountId || '').trim()
     if (!id) {
       reset()
       return
     }
     const version = ++requestVersion
-    if (mallAccountId !== id || mall.value?.slotType !== slotType || !!mall.value?.shopId !== propsShop)
+    if (mallAccountId !== id || mall.value?.slotType !== (shop ? 0 : slotType) || (mall.value?.shopId || undefined) !== (shop === 'props' ? 4 : undefined))
       mall.value = null
     mallAccountId = id
     mallLoading.value = true
     mysteryLoading.value = false
     clearMessages()
     try {
-      const response = await api.get(propsShop ? '/api/props-shop' : '/api/game-mall', {
+      const response = await api.get(shop === 'shops' ? '/api/farm-shops' : shop === 'props' ? '/api/props-shop' : '/api/game-mall', {
         headers: { 'x-account-id': id },
-        params: propsShop ? undefined : { slotType, subSlotType: 1 },
+        params: shop ? undefined : { slotType, subSlotType: 1 },
         skipErrorToast: true,
       } as any)
       if (!isCurrent(version, id))
@@ -171,15 +173,17 @@ export const useCommerceStore = defineStore('commerce', () => {
     if (!id || purchasingGoodsId.value !== null)
       return false
     const slotType = mall.value?.slotType || 1
-    const propsShop = mall.value?.shopId === 4
+    const isItemShop = mall.value?.slotType === 0
+    const groupedShop = isItemShop && !mall.value?.shopId
     const version = requestVersion
     purchasingGoodsId.value = goods.id
     clearMessages()
     try {
-      const response = await api.post(propsShop ? '/api/props-shop/purchase' : '/api/game-mall/purchase', {
+      const response = await api.post(groupedShop ? '/api/farm-shops/purchase' : isItemShop ? '/api/props-shop/purchase' : '/api/game-mall/purchase', {
         goodsId: goods.id,
         expectedPrice: { id: goods.price.id, count: goods.price.count, rewards: goods.rewards.map(item => ({ id: item.id, count: item.count })) },
-        ...(propsShop ? { expectedOffer: { price: { id: goods.price.id, count: goods.price.count }, rewards: goods.rewards.map(item => ({ id: item.id, count: item.count })) } } : {}),
+        ...(groupedShop ? { shopId: goods.type } : {}),
+        ...(isItemShop ? { expectedOffer: { price: { id: goods.price.id, count: goods.price.count }, rewards: goods.rewards.map(item => ({ id: item.id, count: item.count })) } } : {}),
         slotType,
         count,
       }, {

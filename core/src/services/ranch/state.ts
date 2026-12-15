@@ -216,15 +216,17 @@ async function ranchMallCatalog(raw: any, slotType = 6, cansOnly = false): Promi
     const now = getServerTimeSec();
     const goods: any[] = [];
     for (const good of reply.goods_list) {
-        if (!good.reward_items.length || good.reward_items.some((item: any) =>
+        const adRequired = good.ad_only === true;
+        if (!good.reward_items.length || (cansOnly || !adRequired) && good.reward_items.some((item: any) =>
             !canMap.has(Number(item.id)) && (cansOnly || Number(item.id) !== 1006))) continue;
+        if (cansOnly && adRequired) continue;
         const promotion = Number(good.discount_price) > 0 && Number(good.promotion_start_time) <= now && now < Number(good.promotion_end_time);
-        const price = itemDto({ id: good.price.id, count: promotion ? good.discount_price : good.price.count });
+        const price = itemDto({ id: good.price?.id || 0, count: promotion ? good.discount_price : good.price?.count });
         const free = good.is_free && BigInt(price.count) === 0n;
         const remaining = good.purchase_limit?.limit_type ? Math.max(0, Number(good.purchase_limit.limit_count) - Number(good.purchase_limit.bought_count)) : null;
         const rewards = good.reward_items.map(itemDto);
-        goods.push({ id: quantity(good.goods_id), name: good.name, reward: rewards[0], rewards, free,
-            price: { ...price, balance: free ? null : (await resourceBalance(raw, price.id)).total },
+        goods.push({ id: quantity(good.goods_id), name: good.name, reward: rewards[0], rewards, free, adRequired,
+            price: { ...price, balance: free || adRequired ? null : (await resourceBalance(raw, price.id)).total },
             remaining, maxCount: 999,
             available: !good.is_owned && !good.ad_only && !(good.share?.share_only && good.share.share_status !== 2)
                 && (remaining === null || remaining > 0) && (good.is_available || !good.purchase_limit)
@@ -253,7 +255,9 @@ async function getState(view = 'animals', shopId?: number, hostGid?: string): Pr
     if (!isUnlocked()) return { unlocked: false, sceneId: 2, reason: '牧场尚未解锁，请先在游戏中完成开启条件' };
     return inScene(async (cells: any) => {
         const raw = await loadRaw(cells);
+        const reconciledCount = require('./operation-state').forCurrentAccount().reconcile(raw);
         const state = snapshot(raw);
+        state.reconciledOperations = reconciledCount;
         state.pendingOperations = require('./operation-state').forCurrentAccount().pending().map(pendingOperationView);
         if (view === 'overview') {
             const animals = raw.cells.facilities.flatMap((facility: any) => facility.ranch?.animals || []);

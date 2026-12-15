@@ -298,6 +298,54 @@ async function activateDog(dogIdInput: any): Promise<any> {
     return { ...snapshot, operation: { type: 'activate', dogId }, reply };
 }
 
+async function changeDogDeployment(dogId: number): Promise<any> {
+    const request = dogId ? types.DeployDogRequest : types.WithdrawDogRequest;
+    const method = dogId ? 'DeployDog' : 'WithdrawDog';
+    const body = request.encode(request.create(dogId ? { dog_id: dogId } : {})).finish();
+    const { body: replyBody } = await sendMsgAsync('gamepb.dogpb.DogService', method, body);
+    return (dogId ? types.DeployDogReply : types.WithdrawDogReply).decode(replyBody);
+}
+
+async function applyPetMaturityGuard(
+    dogId: number,
+    protect: boolean,
+    isCurrent: () => boolean,
+    onDispatched?: () => void,
+): Promise<'changed' | 'unchanged' | false> {
+    let before = await getDogInfo();
+    if (!isCurrent()) return false;
+
+    const activeDogId = normalizeId(before?.current_dog_id ?? before?.currentDogId);
+    // 当其他宠物正在上场时保留手动选择，仅控制指定的宠物。
+    if (protect ? !!activeDogId : activeDogId !== dogId) return 'unchanged';
+    if (protect && !getRawDogs(before).some(dog =>
+        normalizeId(dog?.id) === dogId && normalizeId(dog?.owned ?? dog?.field_7) === 1)) {
+        throw new Error('指定宠物尚未获得或激活');
+    }
+
+    if (protect && getProtectDuration(before) < 60) {
+        const { runPetAutoFeed } = require('./pet-auto-feed');
+        await runPetAutoFeed(isCurrent);
+        if (!isCurrent()) return false;
+        before = await getDogInfo();
+        if (normalizeId(before?.current_dog_id ?? before?.currentDogId)) return 'unchanged';
+        if (getProtectDuration(before) < 60) throw new Error('狗粮不足 60 秒，已跳过上场');
+    }
+
+    if (!isCurrent()) return false;
+    await changeDogDeployment(protect ? dogId : 0);
+    if (protect) onDispatched?.();
+    const after = await getDogInfo();
+    const deployedDogId = normalizeId(after?.current_dog_id ?? after?.currentDogId);
+    if (protect ? deployedDogId !== dogId : deployedDogId === dogId) {
+        throw new Error('未收到预期的宠物上场状态');
+    }
+    log('宠物', protect ? '作物即将成熟，宠物已上场' : '作物保护窗口已结束，宠物已收回', {
+        module: 'dog', event: '成熟守护', result: 'ok', dogId, protect,
+    });
+    return 'changed';
+}
+
 async function deployDog(dogIdInput: any): Promise<any> {
     const dogId = normalizeId(dogIdInput);
     if (!dogId) throw new Error('缺少宠物 ID');
@@ -308,11 +356,7 @@ async function deployDog(dogIdInput: any): Promise<any> {
     if (!dog) throw new Error('该宠物不在图鉴中');
     if (!owned) throw new Error(normalizeId(dog?.field_6) === 1 ? '该宠物尚未激活，请先激活' : '未获得该宠物，无法上场');
 
-    const body: Uint8Array = types.DeployDogRequest.encode(
-        types.DeployDogRequest.create({ dog_id: dogId }),
-    ).finish();
-    const { body: replyBody } = await sendMsgAsync('gamepb.dogpb.DogService', 'DeployDog', body);
-    const reply = types.DeployDogReply.decode(replyBody);
+    const reply = await changeDogDeployment(dogId);
     const snapshot = await getPetInfo();
     if (snapshot.activeDogId !== dogId) throw new Error('宠物上场状态未更新，请稍后重试');
     log('宠物', `上场${dog?.name || `宠物#${dogId}`}`, { module: 'dog', event: '上场宠物', result: 'ok', dogId });
@@ -324,18 +368,14 @@ async function withdrawDog(): Promise<any> {
     const currentDogId = normalizeId(before?.current_dog_id ?? before?.currentDogId);
     if (!currentDogId) return getPetInfo();
 
-    const body: Uint8Array = types.WithdrawDogRequest.encode(
-        types.WithdrawDogRequest.create({}),
-    ).finish();
-    const { body: replyBody } = await sendMsgAsync('gamepb.dogpb.DogService', 'WithdrawDog', body);
-    const reply = types.WithdrawDogReply.decode(replyBody);
+    const reply = await changeDogDeployment(0);
     const snapshot = await getPetInfo();
     if (snapshot.activeDogId) throw new Error('宠物收回状态未更新，请稍后重试');
     log('宠物', '收回当前宠物', { module: 'dog', event: '收回宠物', result: 'ok', dogId: currentDogId });
     return { ...snapshot, operation: { type: 'withdraw', dogId: currentDogId }, reply };
 }
 
-async function useDogFood(itemIdInput: any, countInput: any = 1, uidInput: any = 0): Promise<any> {
+async function useDogFood(itemIdInput: any, countInput: any = 1, uidInput: any = 0, isCurrent: () => boolean = () => true): Promise<any> {
     const itemId = normalizeId(itemIdInput);
     const count = Math.max(1, Math.trunc(normalizeId(countInput) || 1));
     const uid = normalizeId(uidInput);
@@ -361,6 +401,7 @@ async function useDogFood(itemIdInput: any, countInput: any = 1, uidInput: any =
 
         // 真实抓包：DogService.AddFood({ field 1: item_id, field 2: count })；
         // 不能走背包 ItemService.Use，否则与游戏狗盆行为不一致。
+        if (!isCurrent()) return null;
         const body: Uint8Array = types.AddFoodRequest.encode(
             types.AddFoodRequest.create({ item_id: itemId, count }),
         ).finish();
@@ -409,6 +450,7 @@ module.exports = {
     activateDog,
     deployDog,
     withdrawDog,
+    applyPetMaturityGuard,
     useDogFood,
     getProtectLogs,
     getPetSkillCatalog,

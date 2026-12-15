@@ -1,3 +1,4 @@
+import { recordAccountReceipt } from '../account-ledger';
 import type { RanchFeedStage } from '../../config/ranch-automation';
 import { RANCH_NEAR_HARVEST_MS } from '../../config/ranch-automation';
 export {};
@@ -417,7 +418,7 @@ async function operate(action: string, input: any = {}, feedStage?: RanchFeedSta
         let fedResults: any[] = [];
         const target = before.recipient ? `ranch:addGrass:${before.recipient.gid}:${plan.payload.instance_id}`
             : `ranch:${action}:${input.goodsId || input.facilityId || input.uid || input.taskId || input.ranchId || 'all'}`;
-        const result = await reservations.forCurrentAccount().spend({ target, label: plan.label, costs: plan.costs, balances: plan.balances }, async () => {
+        const result = await reservations.forCurrentAccount().spend({ target, label: plan.label, costs: plan.costs, balances: plan.balances, verification: require('./reconciliation').createVerification(action,plan) }, async () => {
             let reply: any; let rewards: any[] = []; let actualCosts = plan.costItems;
             let completed = plan.count;
             if (action === 'claimDailyShare') {
@@ -603,6 +604,7 @@ async function operate(action: string, input: any = {}, feedStage?: RanchFeedSta
                     .some(animal => animal.mutation?.mutation_type > 0) };
         });
 
+        if (result.status === 'confirmed') recordAccountReceipt(`牧场 · ${plan.label}`, result.rewards, result.costs);
         if (result.harvestedGiant) require('../../utils/network').networkEvents.emit('ranchBookReward', 'giant', true);
         if (!direct || action !== 'feed' || input.produceAfterFeed !== true || result.status !== 'confirmed') return result;
         if (!after) throw error('RANCH_STATE_CHANGED', '喂养已完成，未能读取栏舍状态，未发起生产');

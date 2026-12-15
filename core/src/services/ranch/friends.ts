@@ -1,4 +1,4 @@
-import ranchLimits from '../../gameConfig/ranch/MCRanchFacilityConfig.json';
+const ranchLimits: typeof import('../../gameConfig/ranch/MCRanchFacilityConfig.json') = JSON.parse(require('node:fs').readFileSync(require('../../config/runtime-paths').getResourcePath('gameConfig', 'ranch/MCRanchFacilityConfig.json'), 'utf8'));
 export {};
 
 const { rpc, inScene } = require('./transport');

@@ -2,8 +2,8 @@ import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
 import api from '@/api'
 
-export type ActivityTabKey = 'maple' | 'travel' | 'constellation' | 'shop' | 'solar' | 'qixi' | 'qingmei' | 'charity' | 'weather' | 'pet' | 'wish' | 'happy' | 'milk' | 'muge'
-export type ActivityGameplayKey = 'maple' | 'stellar' | 'qixi' | 'qingmei' | 'charity' | 'weather' | 'pet' | 'wish' | 'happy' | 'milk' | 'muge'
+export type ActivityTabKey = 'pet-travel' | 'maple' | 'travel' | 'constellation' | 'shop' | 'solar'
+export type ActivityGameplayKey = 'pet-travel' | 'maple' | 'stellar'
 export type ActivityVariant = 'blue' | 'violet' | 'gold' | 'green'
 export type ActivityRecord = Record<string, unknown>
 
@@ -15,7 +15,6 @@ export interface ActivityDirectoryItemDto {
   name: string
   startTime: number | null
   endTime: number | null
-  instanceId?: string | null
   gameplayKey: ActivityGameplayKey | null
   gameplayTargets: ActivityTabKey[]
   detailTarget: ActivityTabKey | null
@@ -221,275 +220,6 @@ export interface ActivityActionsDto {
   lightConstellation: ActivityActionDto
   claimSolar: ActivityActionDto
   exchange: ActivityActionDto
-  qixiBridge: ActivityActionDto
-  qixiGift: ActivityActionDto
-  qixiDew: ActivityActionDto
-  charityClaimSeeds: ActivityActionDto
-  charityDonateLove: ActivityActionDto
-  charityClaimDailyGift: ActivityActionDto
-  weatherResearch?: ActivityActionDto
-}
-
-export interface WeatherResearchNodeDto {
-  id: string
-  prerequisites: string[]
-  status: string
-  opened: boolean
-  claimed: boolean
-  claimable: boolean
-  current: boolean
-  featured: boolean
-  extra: string
-  cost: ActivityItemDto
-  reward: ActivityItemDto
-}
-
-export interface WeatherStatusDto {
-  hostGid: string
-  type: number
-  status: number
-  beginTime: number | null
-  endTime: number | null
-  source: number
-  field8: number
-  friendMarker: number
-  collectedThisCycle: boolean
-  active: boolean
-  isThunderstorm: boolean
-  remainingSec: number
-  durationSec: number
-}
-
-export interface WeatherFriendDto {
-  gid: string
-  name: string
-  avatarUrl: string
-  level: number
-  inspected: boolean
-  inspectedAt: number | null
-  scanError: string
-  availability: 'unknown' | 'available' | 'collected' | 'expired' | 'unavailable'
-  availabilityReason: string
-  canCollect: boolean
-  eligibleCloudLandIds: string[]
-  weather: WeatherStatusDto
-}
-
-export interface WeatherCommandDto {
-  enabled: boolean
-  reason: string
-  batchSize: number
-  friendCount: number
-  nodeId: string
-  dailyLimit: number
-}
-
-export interface WeatherActivityDto {
-  groupId: string
-  activityId: string
-  catalogActivityId: string
-  taskActivityId: string
-  researchActivityId: string
-  name: string
-  title: string
-  startTime: number | null
-  endTime: number | null
-  serverTime: number | null
-  active: boolean
-  rules: ActivityRulesDto
-  badge: ActivityItemDto
-  balances: { badge: string | null, collectionBottle: string | null, rainBottle: string | null, known: boolean }
-  inventory: {
-    known: boolean
-    collectionBottle: ActivityItemDto
-    rainBottle: ActivityItemDto
-    lightningMutationBottle: ActivityItemDto
-    lightningAttractBottle: ActivityItemDto
-    frogBottle: ActivityItemDto
-    darkCloudBottle: ActivityItemDto
-    lightningSense: ActivityItemDto & { effectPerItemPercent?: number, effectPercent?: number, passive?: boolean, active?: boolean }
-  }
-  // The upstream layout calls these id/type. For the capture-verified local DTO,
-  // id is WeatherStatus.weather_type (field 1) and type is status (field 2).
-  weather: { id: string, type: string, typeName: string | null, statusName: string, beginTime: number | null, endTime: number | null, active: boolean } | null
-  friends: WeatherFriendDto[]
-  catalog: Array<{ id: string, item: ActivityItemDto, cost: ActivityItemDto, status: string, name: string }>
-  progress: { taskId: string, current: string, target: string, item: ActivityItemDto, reward: ActivityItemDto, rewardStatus: string, status: string, active: boolean }
-  tasks: Array<{ id: string, itemId: string, name: string, target: string, reward: ActivityItemDto, current: string, active: boolean }>
-  research: WeatherResearchNodeDto[]
-  actions: { research: ActivityActionDto, scanFriendWeather: WeatherCommandDto }
-}
-
-export interface QixiBridgeStageDto {
-  id: string
-  stage: number
-  statusCode: string
-  completed: boolean
-  claimed: boolean
-  claimable: boolean
-  current: boolean
-  cost: ActivityItemDto
-  rewards: ActivityItemDto[]
-}
-
-export interface QixiGiftExchangeDto {
-  costItems: ActivityItemDto[]
-  receiveItems: ActivityItemDto[]
-  giftType: string
-  content: string
-}
-
-export interface QixiDewDto extends ActivityItemDto {
-  balance: string | null
-  balanceKnown: boolean
-  usable: boolean
-  sellable: boolean
-  sellStatus: string
-  sellCondition: string
-  sellPrice: {
-    currencyId: string
-    amount: string
-    currencyName: string
-    currencyImage: string
-  } | null
-}
-
-export interface QixiActivityDto {
-  groupId: string
-  activityId: string
-  bridgeActivityId: string
-  giftActivityId: string
-  name: string
-  title: string
-  startTime: number | null
-  endTime: number | null
-  serverTime: number | null
-  active: boolean
-  rules: ActivityRulesDto
-  feather: ActivityItemDto
-  sachet: ActivityItemDto
-  receivedSachet: ActivityItemDto
-  dew: QixiDewDto
-  balances: {
-    feather: string | null
-    sachet: string | null
-    receivedSachet: string | null
-    dew: string | null
-    known: boolean
-  }
-  bridge: {
-    currentStage: number
-    stages: QixiBridgeStageDto[]
-    claimable: boolean
-    rewardRedDot: boolean
-    displayItems: ActivityItemDto[]
-  }
-  gift: {
-    sentCount: string
-    sendLimit: string
-    receiveLimit: string
-    exchanges: QixiGiftExchangeDto[]
-    messageTextId: string
-  }
-  actions: {
-    bridge: ActivityActionDto
-    gift: ActivityActionDto
-    dew: ActivityActionDto
-  }
-}
-
-export interface QingMeiQuoteDto {
-  round: number
-  unitPrice: string
-  totalGold: string
-  doubled: boolean
-}
-
-export interface QingMeiIngredientDto extends ActivityItemDto {
-  uid: string
-  key: string
-  mutantTypes: string[]
-  mutantTypeNames: string[]
-}
-
-export interface QingMeiActivityDto {
-  activityId: string
-  dailyActivityId: string
-  name: string
-  title: string
-  startTime: number | null
-  endTime: number | null
-  rules: ActivityRulesDto
-  ingredient: ActivityItemDto
-  ingredients: QingMeiIngredientDto[]
-  balance: string | null
-  balanceKnown: boolean
-  baseGold: string
-  basePrice: string
-  guaranteedPrice: string
-  currentRound: number
-  started: boolean
-  maxRounds: number
-  finished: boolean
-  quotePrices: string[]
-  quoteTotals: string[]
-  quote: QingMeiQuoteDto | null
-  dailySeed: { claimed: boolean, grantId: string, reward: ActivityItemDto } | null
-  actions: {
-    claimSeed: ActivityActionDto
-    start: ActivityActionDto
-    continue: ActivityActionDto
-    settle: ActivityActionDto
-  }
-}
-
-export interface CharityProgressRewardDto {
-  target: string
-  reward: ActivityItemDto
-  statusCode: string
-  reached: boolean
-  claimed: boolean
-  claimable: boolean
-  claimSupported: boolean
-}
-
-export interface CharityRedFlowerActivityDto {
-  groupId: string
-  activityId: string
-  name: string
-  title: string
-  startTime: number | null
-  endTime: number | null
-  serverTime: number | null
-  active: boolean
-  rules: ActivityRulesDto
-  love: ActivityItemDto
-  loveBalance: string
-  donatedLove: string
-  flowStatus: string
-  agreementStatus: string
-  seedReward: { statusCode: string, claimable: boolean, claimed: boolean, reward: ActivityItemDto }
-  dailyGift: {
-    statusCode: string
-    claimed: boolean
-    harvestedToday: boolean
-    reward: ActivityItemDto
-    publicFund: { date: string, statusCode: string } | null
-  }
-  progressRewards: CharityProgressRewardDto[]
-  globalProgress: { donated: string, target: string, reached: boolean, rewardTarget: string, reward: ActivityItemDto }
-  settlement: {
-    requiredLove: string
-    eligible: boolean
-    globalReached: boolean
-    personalReached: boolean
-    reward: ActivityItemDto
-  }
-  actions: {
-    claimSeeds: ActivityActionDto
-    donateLove: ActivityActionDto
-    claimDailyGift: ActivityActionDto
-  }
 }
 
 export interface ActivityCenterSnapshotDto {
@@ -499,14 +229,10 @@ export interface ActivityCenterSnapshotDto {
   shop: ShopDto | null
   solarTerms: SolarTermsDto | null
   constellation: ConstellationDto | null
-  qixi: QixiActivityDto | null
-  qingMei: QingMeiActivityDto | null
-  charity: CharityRedFlowerActivityDto | null
-  weather: WeatherActivityDto | null
   actions: ActivityActionsDto
 }
 
-export type ActivityMutationKey = 'claimPass' | 'lightConstellation' | 'claimSolar' | 'exchange' | 'claimQixiBridge' | 'giftQixiSachet' | 'claimQingMeiSeed' | 'startQingMeiBrew' | 'continueQingMeiBrew' | 'settleQingMeiBrew' | 'claimCharitySeeds' | 'donateCharityLove' | 'claimCharityDailyGift' | 'claimCharityProgress' | 'lightWeatherResearch' | 'buyWeatherBottle' | 'scanWeatherFriends' | 'collectWeatherBottle' | 'summonWeatherRain'
+export type ActivityMutationKey = 'claimPass' | 'lightConstellation' | 'claimSolar' | 'exchange'
 
 function isRecord(value: unknown): value is ActivityRecord {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -893,7 +619,7 @@ function normalizeSolarTerms(value: unknown): SolarTermsDto | null {
 }
 
 export function normalizeActivityDirectory(value: unknown): ActivityDirectoryItemDto[] {
-  const detailTargets = ['maple', 'travel', 'constellation', 'shop', 'solar', 'qixi', 'qingmei', 'charity', 'weather', 'pet', 'wish', 'happy', 'milk', 'muge']
+  const detailTargets = ['pet-travel', 'maple', 'travel', 'constellation', 'shop', 'solar']
   return records(value).map((entry) => {
     const detailTarget = text(entry.detailTarget, entry.detail_target)
     const normalizedDetailTarget = detailTargets.includes(detailTarget)
@@ -915,586 +641,15 @@ export function normalizeActivityDirectory(value: unknown): ActivityDirectoryIte
       name: text(entry.name, entry.title),
       startTime: toMilliseconds(first(entry.startTime, entry.start_time, entry.beginTime, entry.begin_time)),
       endTime: toMilliseconds(first(entry.endTime, entry.end_time)),
-      instanceId: text(entry.instanceId, entry.instance_id) || null,
-      gameplayKey: gameplayKey === 'maple' || normalizedDetailTarget === 'maple'
-        ? 'maple' as const
-        : gameplayKey === 'muge' || normalizedDetailTarget === 'muge'
-        ? 'muge' as const
-        : gameplayKey === 'milk' || normalizedDetailTarget === 'milk'
-          ? 'milk' as const
-          : gameplayKey === 'wish' || normalizedDetailTarget === 'wish'
-            ? 'wish' as const
-            : gameplayKey === 'happy' || normalizedDetailTarget === 'happy'
-              ? 'happy' as const
-              : gameplayKey === 'pet' || normalizedDetailTarget === 'pet'
-                ? 'pet' as const
-                : gameplayKey === 'weather' || normalizedDetailTarget === 'weather'
-                  ? 'weather' as const
-                  : gameplayKey === 'charity' || normalizedDetailTarget === 'charity'
-                    ? 'charity' as const
-                    : gameplayKey === 'qingmei' || normalizedDetailTarget === 'qingmei'
-                      ? 'qingmei' as const
-                      : gameplayKey === 'qixi' || normalizedDetailTarget === 'qixi'
-                        ? 'qixi' as const
-                        : gameplayKey === 'stellar' || normalizedDetailTarget
-                          ? 'stellar' as const
-                          : null,
+      gameplayKey: gameplayKey === 'pet-travel' || normalizedDetailTarget === 'pet-travel'
+        ? 'pet-travel' as const
+        : gameplayKey === 'maple' || normalizedDetailTarget === 'maple'
+          ? 'maple' as const
+          : gameplayKey === 'stellar' || normalizedDetailTarget ? 'stellar' as const : null,
       gameplayTargets: gameplayTargets.length > 0 ? gameplayTargets : normalizedDetailTarget ? [normalizedDetailTarget] : [],
       detailTarget: normalizedDetailTarget,
     }
-  }).filter(entry => entry.id)
-}
-
-function normalizeQixi(value: unknown): QixiActivityDto | null {
-  if (!isRecord(value))
-    return null
-  const raw = value
-  const balances = record(raw.balances)
-  const bridge = record(raw.bridge)
-  const gift = record(raw.gift)
-  const dew = record(raw.dew)
-  const dewSellPrice = record(first(dew.sellPrice, dew.sell_price))
-  const actions = record(raw.actions)
-  const dewBalance = first(dew.balance, balances.dew)
-  return {
-    groupId: text(raw.groupId, raw.group_id),
-    activityId: text(raw.activityId, raw.activity_id, raw.bridgeActivityId, raw.bridge_activity_id),
-    bridgeActivityId: text(raw.bridgeActivityId, raw.bridge_activity_id),
-    giftActivityId: text(raw.giftActivityId, raw.gift_activity_id),
-    name: text(raw.name, '鹊桥寄情'),
-    title: text(raw.title, raw.name, '鹊桥寄情'),
-    startTime: toMilliseconds(first(raw.startTime, raw.start_time)),
-    endTime: toMilliseconds(first(raw.endTime, raw.end_time)),
-    serverTime: toMilliseconds(first(raw.serverTime, raw.server_time)),
-    active: bool(raw.active),
-    rules: normalizeRules(raw.rules),
-    feather: normalizeItem(raw.feather),
-    sachet: normalizeItem(raw.sachet),
-    receivedSachet: normalizeItem(first(raw.receivedSachet, raw.received_sachet)),
-    dew: {
-      ...normalizeItem(dew),
-      balance: dewBalance === null || dewBalance === undefined ? null : text(dewBalance),
-      balanceKnown: bool(dew.balanceKnown, dew.balance_known, balances.known),
-      usable: bool(dew.usable),
-      sellable: bool(dew.sellable),
-      sellStatus: text(dew.sellStatus, dew.sell_status),
-      sellCondition: text(dew.sellCondition, dew.sell_condition),
-      sellPrice: Object.keys(dewSellPrice).length
-        ? {
-            currencyId: text(dewSellPrice.currencyId, dewSellPrice.currency_id),
-            amount: text(dewSellPrice.amount, dewSellPrice.price),
-            currencyName: text(dewSellPrice.currencyName, dewSellPrice.currency_name),
-            currencyImage: text(dewSellPrice.currencyImage, dewSellPrice.currency_image),
-          }
-        : null,
-    },
-    balances: {
-      feather: balances.feather === null || balances.feather === undefined ? null : text(balances.feather),
-      sachet: balances.sachet === null || balances.sachet === undefined ? null : text(balances.sachet),
-      receivedSachet: balances.receivedSachet === null || balances.receivedSachet === undefined
-        ? null
-        : text(balances.receivedSachet),
-      dew: balances.dew === null || balances.dew === undefined ? null : text(balances.dew),
-      known: bool(balances.known),
-    },
-    bridge: {
-      currentStage: finiteNumber(first(bridge.currentStage, bridge.current_stage)) || 0,
-      stages: records(bridge.stages).map(stage => ({
-        id: text(stage.id, stage.stage),
-        stage: finiteNumber(stage.stage) || 0,
-        statusCode: text(stage.statusCode, stage.status_code, stage.status),
-        completed: bool(stage.completed),
-        claimed: bool(stage.claimed),
-        claimable: bool(stage.claimable),
-        current: bool(stage.current),
-        cost: normalizeItem(stage.cost),
-        rewards: records(stage.rewards).map(normalizeItem),
-      })),
-      claimable: bool(bridge.claimable),
-      rewardRedDot: bool(bridge.rewardRedDot, bridge.reward_red_dot),
-      displayItems: records(first(bridge.displayItems, bridge.display_items)).map(normalizeItem),
-    },
-    gift: {
-      sentCount: text(gift.sentCount, gift.sent_count),
-      sendLimit: text(gift.sendLimit, gift.send_limit),
-      receiveLimit: text(gift.receiveLimit, gift.receive_limit),
-      exchanges: records(gift.exchanges).map(exchange => ({
-        costItems: records(first(exchange.costItems, exchange.cost_items)).map(normalizeItem),
-        receiveItems: records(first(exchange.receiveItems, exchange.receive_items)).map(normalizeItem),
-        giftType: text(exchange.giftType, exchange.gift_type),
-        content: text(exchange.content),
-      })),
-      messageTextId: text(gift.messageTextId, gift.message_text_id, 15),
-    },
-    actions: {
-      bridge: normalizeAction(actions, {}, ['bridge']),
-      gift: normalizeAction(actions, {}, ['gift']),
-      dew: normalizeAction(actions, {}, ['dew']),
-    },
-  }
-}
-
-function normalizeQingMei(value: unknown): QingMeiActivityDto | null {
-  if (!isRecord(value))
-    return null
-  const raw = value
-  const actions = record(raw.actions)
-  const dailySeedRaw = record(raw.dailySeed)
-  const quoteRaw = record(raw.quote)
-  const action = (key: string) => normalizeAction(actions, {}, [key])
-  return {
-    activityId: text(raw.activityId, raw.activity_id),
-    dailyActivityId: text(raw.dailyActivityId, raw.daily_activity_id),
-    name: text(raw.name, '青酿换万金'),
-    title: text(raw.title, raw.name, '青酿换万金'),
-    startTime: toMilliseconds(first(raw.startTime, raw.start_time)),
-    endTime: toMilliseconds(first(raw.endTime, raw.end_time)),
-    rules: normalizeRules(raw.rules),
-    ingredient: normalizeItem(raw.ingredient),
-    ingredients: records(raw.ingredients).map((entry) => {
-      const uid = text(entry.uid)
-      const mutantTypes = Array.isArray(entry.mutantTypes) ? entry.mutantTypes.map(String) : []
-      const mutantTypeNames = Array.isArray(entry.mutantTypeNames)
-        ? entry.mutantTypeNames.map(String).filter(Boolean)
-        : (Array.isArray(entry.mutantEffects)
-            ? entry.mutantEffects.map((effect: any) => String(effect?.name || '')).filter(Boolean)
-            : [])
-      return {
-        ...normalizeItem(entry),
-        uid,
-        key: text(entry.key, `${uid}:${mutantTypes.join(',')}`),
-        mutantTypes,
-        mutantTypeNames,
-      }
-    }),
-    balance: raw.balance === null || raw.balance === undefined ? null : text(raw.balance),
-    balanceKnown: bool(raw.balanceKnown),
-    baseGold: text(raw.baseGold),
-    basePrice: text(raw.basePrice),
-    guaranteedPrice: text(raw.guaranteedPrice),
-    currentRound: finiteNumber(raw.currentRound) || 0,
-    started: bool(raw.started),
-    maxRounds: finiteNumber(raw.maxRounds) || 3,
-    finished: bool(raw.finished),
-    quotePrices: Array.isArray(raw.quotePrices) ? raw.quotePrices.map(String) : [],
-    quoteTotals: Array.isArray(raw.quoteTotals) ? raw.quoteTotals.map(String) : [],
-    quote: Object.keys(quoteRaw).length
-      ? {
-          round: finiteNumber(quoteRaw.round) || 0,
-          unitPrice: text(quoteRaw.unitPrice),
-          totalGold: text(quoteRaw.totalGold),
-          doubled: bool(quoteRaw.doubled),
-        }
-      : null,
-    dailySeed: Object.keys(dailySeedRaw).length
-      ? {
-          claimed: bool(dailySeedRaw.claimed),
-          grantId: text(dailySeedRaw.grantId),
-          reward: normalizeItem(dailySeedRaw.reward),
-        }
-      : null,
-    actions: {
-      claimSeed: action('claimSeed'),
-      start: action('start'),
-      continue: action('continue'),
-      settle: action('settle'),
-    },
-  }
-}
-
-function normalizeWeatherStatus(value: unknown): WeatherStatusDto {
-  const raw = record(value)
-  const beginTime = toMilliseconds(first(raw.beginTime, raw.begin_time))
-  const endTime = toMilliseconds(first(raw.endTime, raw.end_time))
-  return {
-    hostGid: text(raw.hostGid, raw.host_gid),
-    type: finiteNumber(first(raw.type, raw.weatherType, raw.weather_type)) || 0,
-    status: finiteNumber(raw.status) || 0,
-    beginTime,
-    endTime,
-    source: finiteNumber(raw.source) || 0,
-    field8: finiteNumber(first(raw.field8, raw.field_8)) || 0,
-    friendMarker: finiteNumber(first(raw.friendMarker, raw.friend_marker, raw.field9, raw.field_9)) || 0,
-    collectedThisCycle: bool(
-      raw.collectedThisCycle,
-      raw.collected_this_cycle,
-      raw.collectedToday,
-      raw.collected_today,
-    ),
-    active: bool(raw.active),
-    isThunderstorm: bool(raw.isThunderstorm, raw.is_thunderstorm),
-    remainingSec: Math.max(0, finiteNumber(first(raw.remainingSec, raw.remaining_sec)) || 0),
-    durationSec: beginTime !== null && endTime !== null ? Math.max(0, Math.round((endTime - beginTime) / 1000)) : 0,
-  }
-}
-
-function normalizeCharityRedFlower(value: unknown): CharityRedFlowerActivityDto | null {
-  if (!isRecord(value))
-    return null
-  const raw = value
-  const seedReward = record(first(raw.seedReward, raw.seed_reward))
-  const dailyGift = record(first(raw.dailyGift, raw.daily_gift))
-  const publicFund = record(first(dailyGift.publicFund, dailyGift.public_fund))
-  const globalProgress = record(first(raw.globalProgress, raw.global_progress))
-  const settlement = record(raw.settlement)
-  const actions = record(raw.actions)
-  return {
-    groupId: text(raw.groupId, raw.group_id),
-    activityId: text(raw.activityId, raw.activity_id),
-    name: text(raw.name, '公益小红花'),
-    title: text(raw.title, raw.name, '公益小红花'),
-    startTime: toMilliseconds(first(raw.startTime, raw.start_time)),
-    endTime: toMilliseconds(first(raw.endTime, raw.end_time)),
-    serverTime: toMilliseconds(first(raw.serverTime, raw.server_time)),
-    active: bool(raw.active),
-    rules: normalizeRules(raw.rules),
-    love: normalizeItem(raw.love),
-    loveBalance: text(raw.loveBalance, raw.love_balance),
-    donatedLove: text(raw.donatedLove, raw.donated_love),
-    flowStatus: text(raw.flowStatus, raw.flow_status),
-    agreementStatus: text(raw.agreementStatus, raw.agreement_status),
-    seedReward: {
-      statusCode: text(seedReward.statusCode, seedReward.status_code),
-      claimable: bool(seedReward.claimable),
-      claimed: bool(seedReward.claimed),
-      reward: normalizeItem(seedReward.reward),
-    },
-    dailyGift: {
-      statusCode: text(dailyGift.statusCode, dailyGift.status_code),
-      claimed: bool(dailyGift.claimed),
-      harvestedToday: bool(dailyGift.harvestedToday, dailyGift.harvested_today),
-      reward: normalizeItem(dailyGift.reward),
-      publicFund: Object.keys(publicFund).length > 0
-        ? { date: text(publicFund.date), statusCode: text(publicFund.statusCode, publicFund.status_code) }
-        : null,
-    },
-    progressRewards: records(first(raw.progressRewards, raw.progress_rewards)).map(entry => ({
-      target: text(entry.target),
-      reward: normalizeItem(entry.reward),
-      statusCode: text(entry.statusCode, entry.status_code, entry.status),
-      reached: bool(entry.reached),
-      claimed: bool(entry.claimed),
-      claimable: bool(entry.claimable, entry.canClaim, entry.available),
-      claimSupported: bool(entry.claimSupported, entry.claim_supported),
-    })),
-    globalProgress: {
-      donated: text(globalProgress.donated),
-      target: text(globalProgress.target),
-      reached: bool(globalProgress.reached),
-      rewardTarget: text(globalProgress.rewardTarget, globalProgress.reward_target),
-      reward: normalizeItem(globalProgress.reward),
-    },
-    settlement: {
-      requiredLove: text(settlement.requiredLove, settlement.required_love),
-      eligible: bool(settlement.eligible),
-      globalReached: bool(settlement.globalReached, settlement.global_reached),
-      personalReached: bool(settlement.personalReached, settlement.personal_reached),
-      reward: normalizeItem(settlement.reward),
-    },
-    actions: {
-      claimSeeds: normalizeAction(actions, {}, ['claimSeeds', 'claim_seeds']),
-      donateLove: normalizeAction(actions, {}, ['donateLove', 'donate_love']),
-      claimDailyGift: normalizeAction(actions, {}, ['claimDailyGift', 'claim_daily_gift']),
-    },
-  }
-}
-
-function normalizeWeatherFriend(value: unknown): WeatherFriendDto {
-  const raw = record(value)
-  const availabilityValue = text(raw.availability).toLowerCase()
-  const availability: WeatherFriendDto['availability'] = ['unknown', 'available', 'collected', 'expired', 'unavailable'].includes(availabilityValue)
-    ? availabilityValue as WeatherFriendDto['availability']
-    : 'unknown'
-  const cloudLandIds = first(raw.eligibleCloudLandIds, raw.eligible_cloud_land_ids)
-  return {
-    gid: text(raw.gid),
-    name: text(raw.name, raw.remark),
-    avatarUrl: text(raw.avatarUrl, raw.avatar_url),
-    level: finiteNumber(raw.level) || 0,
-    inspected: bool(raw.inspected),
-    inspectedAt: toMilliseconds(first(raw.inspectedAt, raw.inspected_at)),
-    scanError: text(raw.scanError, raw.scan_error),
-    availability,
-    availabilityReason: text(raw.availabilityReason, raw.availability_reason),
-    canCollect: bool(raw.canCollect, raw.can_collect),
-    eligibleCloudLandIds: Array.isArray(cloudLandIds) ? cloudLandIds.map(entry => text(entry)).filter(Boolean) : [],
-    weather: normalizeWeatherStatus(raw.weather),
-  }
-}
-
-function normalizeWeatherCommand(value: unknown): WeatherCommandDto {
-  const raw = record(value)
-  return {
-    enabled: typeof value === 'boolean' ? value : bool(raw.enabled, raw.available),
-    reason: text(raw.reason),
-    batchSize: Math.max(1, finiteNumber(first(raw.batchSize, raw.batch_size)) || WEATHER_SCAN_BATCH_SIZE),
-    friendCount: finiteNumber(first(raw.friendCount, raw.friend_count)) || 0,
-    nodeId: text(raw.nodeId, raw.node_id),
-    dailyLimit: finiteNumber(first(raw.dailyLimit, raw.daily_limit)) || 0,
-  }
-}
-
-function weatherStatusName(status: string, active: boolean) {
-  if (!active || !status || status === '0')
-    return '未生效'
-  if (status === '2')
-    return '生效中'
-  return `未知状态（${status}）`
-}
-
-function normalizeWeather(value: unknown): WeatherActivityDto | null {
-  if (!isRecord(value))
-    return null
-  const raw = value
-  const localInventory = records(raw.inventory)
-  const localActivity = record(raw.activity)
-  const localOwnWeather = record(first(raw.ownWeather, raw.own_weather))
-  // The capture-verified service exposes a richer DTO than the upstream view.
-  // Adapt it here so the upstream layout can be retained without changing the
-  // verified field-107 collection and field-140 research operations.
-  if (Array.isArray(raw.inventory) || Object.keys(localOwnWeather).length > 0) {
-    const itemNames: Record<string, string> = {
-      1027: '雷电徽章',
-      4002: '闪电感应',
-      4003: '闪电感应',
-      5001: '天气采集瓶',
-      5002: '雷雨召唤瓶',
-      5003: '闪电变异瓶',
-      5004: '霹雳引雷瓶',
-      5005: '青蛙使坏瓶',
-      5006: '乌云使坏瓶',
-    }
-    const localItem = (id: string) => normalizeItem(
-      localInventory.find(item => text(item.id, item.itemId, item.item_id) === id)
-      || { id, name: itemNames[id] || `物品 ${id}`, count: '0' },
-    )
-    const badge = localItem('1027')
-    const collectionBottle = localItem('5001')
-    const rainBottle = localItem('5002')
-    const lightningSensePrimary = localItem('4002')
-    const lightningSenseSecondary = localItem('4003')
-    const lightningSenseCount = (Number(lightningSensePrimary.count) || 0) + (Number(lightningSenseSecondary.count) || 0)
-    const localShop = record(raw.shop)
-    const localCollector = record(raw.collector)
-    const localResearch = record(raw.research)
-    const localActions = record(raw.actions)
-    const researchAction = record(first(localActions.advanceResearch, localActions.advance_research))
-    const activityName = text(localActivity.name, '雨落成诗')
-    const activeWeather = bool(localOwnWeather.active)
-    const weatherKind = text(localOwnWeather.type)
-    const weatherStatus = text(localOwnWeather.status)
-    return {
-      groupId: text(raw.groupId, raw.group_id, localActivity.groupId, localActivity.group_id),
-      activityId: text(localActivity.id, localActivity.activityId, localActivity.activity_id, raw.groupId, raw.group_id),
-      catalogActivityId: text(localShop.activityId, localShop.activity_id, '2026070301'),
-      taskActivityId: text(localCollector.activityId, localCollector.activity_id, '2026070303'),
-      researchActivityId: text(localResearch.activityId, localResearch.activity_id, '2026070304'),
-      name: activityName,
-      title: activityName,
-      startTime: toMilliseconds(first(localActivity.startTime, localActivity.start_time)),
-      endTime: toMilliseconds(first(localActivity.endTime, localActivity.end_time)),
-      serverTime: toMilliseconds(first(raw.serverTime, raw.server_time)),
-      active: bool(raw.active),
-      rules: normalizeRules(raw.rules),
-      badge,
-      balances: {
-        badge: badge.count,
-        collectionBottle: collectionBottle.count,
-        rainBottle: rainBottle.count,
-        known: true,
-      },
-      inventory: {
-        known: true,
-        collectionBottle,
-        rainBottle,
-        lightningMutationBottle: localItem('5003'),
-        lightningAttractBottle: localItem('5004'),
-        frogBottle: localItem('5005'),
-        darkCloudBottle: localItem('5006'),
-        lightningSense: {
-          ...lightningSensePrimary,
-          name: lightningSensePrimary.name || lightningSenseSecondary.name || '闪电感应',
-          count: String(lightningSenseCount),
-          effectPerItemPercent: 2,
-          effectPercent: lightningSenseCount * 2,
-          passive: true,
-          active: lightningSenseCount > 0,
-        },
-      },
-      weather: Object.keys(localOwnWeather).length > 0
-        ? {
-            id: activeWeather ? weatherKind : '0',
-            type: weatherStatus,
-            typeName: weatherKind === '1' ? '雷雨' : (activeWeather ? `未知天气（ID ${weatherKind || '--'}）` : '无'),
-            statusName: weatherStatusName(weatherStatus, activeWeather),
-            beginTime: toMilliseconds(first(localOwnWeather.beginTime, localOwnWeather.begin_time)),
-            endTime: toMilliseconds(first(localOwnWeather.endTime, localOwnWeather.end_time)),
-            active: activeWeather,
-          }
-        : null,
-      friends: records(raw.friends).map(normalizeWeatherFriend),
-      catalog: Object.keys(localShop).length > 0
-        ? [{
-            id: text(localShop.goodsId, localShop.goods_id),
-            item: normalizeItem(localShop.item),
-            cost: normalizeItem(localShop.cost),
-            status: text(localShop.statusCode, localShop.status_code),
-            name: text(record(localShop.item).name, '天气瓶补给'),
-          }]
-        : [],
-      progress: {
-        taskId: '',
-        current: '0',
-        target: '0',
-        item: normalizeItem({}),
-        reward: normalizeItem({}),
-        rewardStatus: '',
-        status: '',
-        active: false,
-      },
-      tasks: records(raw.tasks).map(task => ({
-        id: text(task.id, task.taskId, task.task_id),
-        itemId: text(task.triggerItemId, task.trigger_item_id, task.itemId, task.item_id),
-        name: text(task.title, task.name),
-        target: text(task.dailyLimit, task.daily_limit, task.target),
-        reward: normalizeItem(task.reward),
-        current: text(task.current, '0'),
-        active: bool(task.active),
-      })),
-      research: records(localResearch.nodes).map(node => ({
-        id: text(node.id, node.nodeId, node.node_id),
-        prerequisites: Array.isArray(node.prerequisiteNodeIds)
-          ? node.prerequisiteNodeIds.map(String)
-          : (Array.isArray(node.prerequisite_node_ids) ? node.prerequisite_node_ids.map(String) : []),
-        status: text(node.statusCode, node.status_code, node.status),
-        opened: !bool(node.locked),
-        claimed: bool(node.completed, node.claimed),
-        claimable: bool(node.availableByStatus, node.available_by_status, node.claimable),
-        current: bool(node.availableByStatus, node.available_by_status, node.current),
-        featured: bool(node.featured),
-        extra: text(node.field9, node.field_9, node.extra),
-        cost: normalizeItem(node.cost),
-        reward: normalizeItem(node.reward),
-      })),
-      actions: {
-        research: {
-          enabled: bool(researchAction.enabled),
-          available: bool(researchAction.enabled),
-          availabilityKnown: true,
-          count: null,
-        },
-        scanFriendWeather: normalizeWeatherCommand(first(localActions.scanFriendWeather, localActions.scan_friend_weather)),
-      },
-    }
-  }
-  const balances = record(raw.balances)
-  const inventory = record(raw.inventory)
-  const weather = record(raw.weather)
-  const progress = record(raw.progress)
-  const actions = record(raw.actions)
-  return {
-    groupId: text(raw.groupId, raw.group_id),
-    activityId: text(raw.activityId, raw.activity_id),
-    catalogActivityId: text(raw.catalogActivityId, raw.catalog_activity_id),
-    taskActivityId: text(raw.taskActivityId, raw.task_activity_id),
-    researchActivityId: text(raw.researchActivityId, raw.research_activity_id),
-    name: text(raw.name, '雨落成诗'),
-    title: text(raw.title, raw.name, '雨落成诗'),
-    startTime: toMilliseconds(first(raw.startTime, raw.start_time)),
-    endTime: toMilliseconds(first(raw.endTime, raw.end_time)),
-    serverTime: toMilliseconds(first(raw.serverTime, raw.server_time)),
-    active: bool(raw.active),
-    rules: normalizeRules(raw.rules),
-    badge: normalizeItem(raw.badge),
-    balances: {
-      badge: balances.badge == null ? null : text(balances.badge),
-      collectionBottle: balances.collectionBottle == null && balances.collection_bottle == null
-        ? null
-        : text(balances.collectionBottle, balances.collection_bottle),
-      rainBottle: balances.rainBottle == null && balances.rain_bottle == null
-        ? null
-        : text(balances.rainBottle, balances.rain_bottle),
-      known: bool(balances.known),
-    },
-    inventory: {
-      known: bool(inventory.known, balances.known),
-      collectionBottle: normalizeItem(first(inventory.collectionBottle, inventory.collection_bottle)),
-      rainBottle: normalizeItem(first(inventory.rainBottle, inventory.rain_bottle)),
-      lightningMutationBottle: normalizeItem(first(inventory.lightningMutationBottle, inventory.lightning_mutation_bottle)),
-      lightningAttractBottle: normalizeItem(first(inventory.lightningAttractBottle, inventory.lightning_attract_bottle)),
-      frogBottle: normalizeItem(first(inventory.frogBottle, inventory.frog_bottle)),
-      darkCloudBottle: normalizeItem(first(inventory.darkCloudBottle, inventory.dark_cloud_bottle)),
-      lightningSense: {
-        ...normalizeItem(first(inventory.lightningSense, inventory.lightning_sense)),
-        effectPerItemPercent: finiteNumber(record(first(inventory.lightningSense, inventory.lightning_sense)).effectPerItemPercent) || 2,
-        effectPercent: finiteNumber(record(first(inventory.lightningSense, inventory.lightning_sense)).effectPercent) || 0,
-        passive: bool(record(first(inventory.lightningSense, inventory.lightning_sense)).passive, true),
-        active: bool(record(first(inventory.lightningSense, inventory.lightning_sense)).active),
-      },
-    },
-    weather: Object.keys(weather).length
-      ? (() => {
-          const weatherType = text(weather.id, weather.weatherId, weather.weather_id)
-          const status = text(weather.type, weather.status, weather.weatherStatus, weather.weather_status)
-          const active = bool(weather.active) || !['', '0'].includes(weatherType)
-          return {
-            id: weatherType,
-            type: status,
-            typeName: weather.typeName == null
-              ? (weather.type_name == null ? null : text(weather.type_name))
-              : text(weather.typeName),
-            statusName: text(weather.statusName, weather.status_name) || weatherStatusName(status, active),
-            beginTime: toMilliseconds(first(weather.beginTime, weather.begin_time)),
-            endTime: toMilliseconds(first(weather.endTime, weather.end_time)),
-            active,
-          }
-        })()
-      : null,
-    friends: records(raw.friends).map(normalizeWeatherFriend),
-    catalog: records(raw.catalog).map(entry => ({
-      id: text(entry.id),
-      item: normalizeItem(entry.item),
-      cost: normalizeItem(entry.cost),
-      status: text(entry.status),
-      name: text(entry.name),
-    })),
-    progress: {
-      taskId: text(progress.taskId, progress.task_id),
-      current: text(progress.current),
-      target: text(progress.target),
-      item: normalizeItem(progress.item),
-      reward: normalizeItem(progress.reward),
-      rewardStatus: text(progress.rewardStatus, progress.reward_status),
-      status: text(progress.status),
-      active: bool(progress.active),
-    },
-    tasks: records(raw.tasks).map(task => ({
-      id: text(task.id, task.taskId, task.task_id),
-      itemId: text(task.itemId, task.item_id),
-      name: text(task.name),
-      target: text(task.target),
-      reward: normalizeItem(task.reward),
-      current: text(task.current),
-      active: bool(task.active),
-    })),
-    research: records(raw.research).map(node => ({
-      id: text(node.id, node.nodeId, node.node_id),
-      prerequisites: Array.isArray(node.prerequisites) ? node.prerequisites.map(String) : [],
-      status: text(node.status),
-      opened: bool(node.opened),
-      claimed: bool(node.claimed),
-      claimable: bool(node.claimable),
-      current: bool(node.current),
-      featured: bool(node.featured),
-      extra: text(node.extra),
-      cost: normalizeItem(node.cost),
-      reward: normalizeItem(node.reward),
-    })),
-    actions: {
-      research: normalizeAction(actions, {}, ['research']),
-      scanFriendWeather: normalizeWeatherCommand(first(actions.scanFriendWeather, actions.scan_friend_weather)),
-    },
-  }
+  }).filter(entry => entry.id && entry.gameplayKey !== 'pet-travel' && !entry.activityIds.some(id => ['2026122500', '2026122501'].includes(id)))
 }
 
 function findAction(source: ActivityRecord, aliases: string[]): unknown {
@@ -1552,21 +707,11 @@ export function normalizeActivitySnapshot(value: unknown): ActivityCenterSnapsho
     shop: normalizeShop(first(root.shop, root.starSandShop, root.star_sand_shop)),
     solarTerms: normalizeSolarTerms(first(root.solarTerms, root.solar_terms, root.solar)),
     constellation: normalizeConstellation(first(root.constellation, root.constellationActivity, seasonRecord.constellation, seasonRecord.constellationActivity, seasonRecord.starContract, seasonRecord.contract)),
-    qixi: normalizeQixi(first(root.qixi, root.qiXi, root.qi_xi)),
-    qingMei: normalizeQingMei(first(root.qingMei, root.qingmei, root.qing_mei)),
-    charity: normalizeCharityRedFlower(first(root.charity, root.charityRedFlower, root.charity_red_flower)),
-    weather: normalizeWeather(first(root.weather, root.weatherActivity, root.weather_activity)),
     actions: {
       claimPass: normalizeAction(actionsRaw, capabilitiesRaw, ['claimPass', 'passClaim', 'pass_claim']),
       lightConstellation: normalizeAction(actionsRaw, capabilitiesRaw, ['lightConstellation', 'constellationLight', 'constellation_light']),
       claimSolar: normalizeAction(actionsRaw, capabilitiesRaw, ['claimSolar', 'solarClaim', 'solar_claim']),
       exchange: normalizeAction(actionsRaw, capabilitiesRaw, ['exchange', 'shopExchange', 'shop_exchange']),
-      qixiBridge: normalizeAction(actionsRaw, capabilitiesRaw, ['qixiBridge', 'qixi_bridge']),
-      qixiGift: normalizeAction(actionsRaw, capabilitiesRaw, ['qixiGift', 'qixi_gift']),
-      qixiDew: normalizeAction(actionsRaw, capabilitiesRaw, ['qixiDew', 'qixi_dew']),
-      charityClaimSeeds: normalizeAction(actionsRaw, capabilitiesRaw, ['charityClaimSeeds', 'charity_claim_seeds']),
-      charityDonateLove: normalizeAction(actionsRaw, capabilitiesRaw, ['charityDonateLove', 'charity_donate_love']),
-      charityClaimDailyGift: normalizeAction(actionsRaw, capabilitiesRaw, ['charityClaimDailyGift', 'charity_claim_daily_gift']),
     },
   }
 }
@@ -1588,65 +733,6 @@ const activityErrorMessages: Record<string, string> = {
   SHOP_BALANCE_UNAVAILABLE: '暂时无法确认星砂余额，请稍后重试',
   INSUFFICIENT_STAR_SAND: '星砂余额不足，无法完成本次兑换',
   SHOP_RESPONSE_INVALID: '商店数据已经变化，请刷新页面后重试',
-  QIXI_UNAVAILABLE: '鹊桥寄情活动暂未开放或已经结束',
-  QIXI_BRIDGE_UNAVAILABLE: '当前没有可领取的鹊桥奖励',
-  QIXI_GIFT_UNAVAILABLE: '当前无法赠送鹊羽香囊',
-  INVALID_QIXI_FRIEND_GID: '好友信息无效，请重新选择',
-  INVALID_QIXI_MESSAGE_TEXT_ID: '祝福文案信息无效，请刷新活动后重试',
-  INSUFFICIENT_QIXI_SACHET: '鹊羽香囊数量不足',
-  QIXI_RESPONSE_INVALID: '鹊桥活动数据已经变化，请刷新页面后重试',
-  QIXI_GIFT_FAILED: '鹊羽香囊赠送失败，请刷新后重试',
-  1034091: '当前爱心不足，无法捐赠',
-  1034087: '该公益进度奖励档位已经领取',
-  1034088: '今天还没有收获小红花，暂时无法领取公益礼包',
-  1034092: '今天还没有收获小红花，暂时无法领取公益礼包',
-  CHARITY_RED_FLOWER_UNAVAILABLE: '公益小红花活动暂未开放或已经结束',
-  CHARITY_RED_FLOWER_RESPONSE_INVALID: '公益小红花活动数据已经变化，请刷新页面后重试',
-  CHARITY_SEEDS_UNAVAILABLE: '当前没有可领取的小红花种子',
-  INSUFFICIENT_CHARITY_LOVE: '当前没有可捐赠的爱心',
-  CHARITY_PROGRESS_REWARD_UNAVAILABLE: '当前没有可领取的公益进度奖励',
-  CHARITY_PROGRESS_REWARD_ALREADY_CLAIMED: '该公益进度奖励档位已经领取',
-  CHARITY_DAILY_GIFT_UNAVAILABLE: '今日公益礼包已经领取或暂不可领取',
-  CHARITY_DAILY_GIFT_NOT_HARVESTED: '今天还没有收获小红花，暂时无法领取公益礼包',
-  CHARITY_AGREEMENT_REQUIRED: '请先同意公益活动规则',
-  INVALID_WEATHER_BOTTLE_COUNT: '天气瓶购买数量必须是正整数',
-  INVALID_WEATHER_NODE: '研究节点信息无效，请刷新活动后重试',
-  INVALID_WEATHER_TARGET_GID: '好友信息无效，请重新选择',
-  WEATHER_BOTTLE_UNAVAILABLE: '背包中没有可用的雷雨召唤瓶',
-  WEATHER_COLLECTION_BOTTLE_UNAVAILABLE: '背包中没有可用的天气采集瓶',
-  INSUFFICIENT_WEATHER_BADGE: '雷电徽章不足，无法推进研究',
-  WEATHER_STATE_UNAVAILABLE: '当前已有特殊天气，暂时无法召唤降雨',
-  WEATHER_RESPONSE_INVALID: '天气活动数据已经变化，请刷新页面后重试',
-  WEATHER_UNAVAILABLE: '雨落成诗活动暂未开放或已经结束',
-  1034007: '活动天气瓶已达到限购次数',
-  1033014: '当前已有特殊天气，暂时无法召唤降雨',
-  1000019: '雷电徽章不足，无法推进研究',
-  1034018: '天气采集瓶不足，无法采集',
-  1034040: '当前这轮雷雨已经采过，下轮雷雨可再次采集',
-  WEATHER_ACTIVITY_UNAVAILABLE: '雨落成诗活动尚未开放或已经结束',
-  WEATHER_SHOP_UNAVAILABLE: '天气采集瓶商店当前不可用',
-  WEATHER_SHOP_ALREADY_EXCHANGED: '今日已经兑换过天气采集瓶',
-  INVALID_WEATHER_FRIEND_GID: '好友信息无效，请刷新活动后重新选择',
-  WEATHER_SCAN_BATCH_TOO_LARGE: '单批检查的好友数量超出上限，请刷新页面后重试',
-  WEATHER_COLLECTOR_UNAVAILABLE: '背包中没有可用的天气采集瓶',
-  WEATHER_FRIEND_NOT_THUNDERSTORM: '该好友农场当前不是雷雨天气',
-  WEATHER_ALREADY_COLLECTED: '当前这轮雷雨已经采过，下轮雷雨可再次采集',
-  WEATHER_SUMMON_UNAVAILABLE: '背包中没有可用的雷雨召唤瓶',
-  WEATHER_ALREADY_ACTIVE: '自己的农场当前已有特殊天气',
-  INVALID_WEATHER_RESEARCH_NODE: '气象研究节点信息无效，请刷新后重试',
-  WEATHER_RESEARCH_UNAVAILABLE: '气象研究数据暂不可用，请刷新后重试',
-  WEATHER_RESEARCH_ALREADY_COMPLETED: '该气象研究节点已经完成',
-  WEATHER_RESEARCH_LOCKED: '请先完成前置气象研究节点',
-  INSUFFICIENT_LIGHTNING_BADGES: '雷电徽章不足',
-  QIXI_DEW_ACCOUNT_UNAVAILABLE: '当前账号尚未就绪，请稍后重试',
-  INVALID_QIXI_DEW_HOST_GID: '农场主人信息无效，请重新选择',
-  INVALID_QIXI_DEW_LAND_ID: '地块信息无效，请刷新后重选',
-  INVALID_QIXI_DEW_LAND_IDS: '请选择有效地块，单次最多选择 48 块',
-  QIXI_DEW_UNAVAILABLE: '活动未进行，鹊羽灵露当前不可使用',
-  INSUFFICIENT_QIXI_DEW: '背包中没有可用的鹊羽灵露',
-  QIXI_DEW_SELECTION_EXCEEDS_BALANCE: '所选地块数量超过当前鹊羽灵露余额',
-  QIXI_DEW_HOST_MISMATCH: '进入的农场与所选好友不一致，请刷新后重试',
-  QIXI_DEW_TARGET_UNAVAILABLE: '所选地块已不再可用，请刷新后重选',
   SEASON_UNAVAILABLE: '当前活动数据暂未开放，请稍后刷新重试',
   INVALID_SOLAR_TERM: '节令信息已失效，请刷新页面后重试',
   ACCOUNT_OFFLINE: '当前账号尚未运行，请先启动账号后再试',
@@ -1700,26 +786,7 @@ export const useActivityCenterStore = defineStore('activity-center', () => {
     lightConstellation: false,
     claimSolar: false,
     exchange: false,
-    claimQixiBridge: false,
-    giftQixiSachet: false,
-    claimQingMeiSeed: false,
-    startQingMeiBrew: false,
-    continueQingMeiBrew: false,
-    settleQingMeiBrew: false,
-    claimCharitySeeds: false,
-    donateCharityLove: false,
-    claimCharityDailyGift: false,
-    claimCharityProgress: false,
-    lightWeatherResearch: false,
-    buyWeatherBottle: false,
-    scanWeatherFriends: false,
-    collectWeatherBottle: false,
-    summonWeatherRain: false,
   })
-
-  const weatherFriends = ref<WeatherFriendDto[]>([])
-  const weatherFriendsLoading = ref(false)
-  const weatherFriendInspectingGid = ref('')
 
   const season = computed(() => snapshot.value.season)
   const activities = computed(() => snapshot.value.activities)
@@ -1727,27 +794,13 @@ export const useActivityCenterStore = defineStore('activity-center', () => {
   const solarTerms = computed(() => snapshot.value.solarTerms)
   const solar = solarTerms
   const constellation = computed(() => snapshot.value.constellation)
-  const qixi = computed(() => snapshot.value.qixi)
-  const qingMei = computed(() => snapshot.value.qingMei)
-  const charity = computed(() => snapshot.value.charity)
-  const weather = computed<WeatherActivityDto | null>(() => {
-    const value = snapshot.value.weather
-    return value ? { ...value, friends: weatherFriends.value } : null
-  })
   const actions = computed(() => snapshot.value.actions)
   const serverNow = computed(() => Date.now() + serverClockOffset.value)
   const tabBadges = computed<Partial<Record<ActivityTabKey, boolean>>>(() => ({
     travel: actions.value.claimPass.available,
     constellation: actions.value.lightConstellation.available,
     solar: actions.value.claimSolar.available,
-    weather: !!snapshot.value.weather?.actions.research.available,
   }))
-
-  function clearWeatherFriends() {
-    weatherFriends.value = []
-    weatherFriendsLoading.value = false
-    weatherFriendInspectingGid.value = ''
-  }
 
   function reset() {
     requestVersion.value += 1
@@ -1758,8 +811,7 @@ export const useActivityCenterStore = defineStore('activity-center', () => {
     notice.value = ''
     loadedAccountId.value = ''
     serverClockOffset.value = 0
-    clearWeatherFriends()
-    pendingActions.value = { claimPass: false, lightConstellation: false, claimSolar: false, exchange: false, claimQixiBridge: false, giftQixiSachet: false, claimQingMeiSeed: false, startQingMeiBrew: false, continueQingMeiBrew: false, settleQingMeiBrew: false, claimCharitySeeds: false, donateCharityLove: false, claimCharityDailyGift: false, claimCharityProgress: false, lightWeatherResearch: false, buyWeatherBottle: false, scanWeatherFriends: false, collectWeatherBottle: false, summonWeatherRain: false }
+    pendingActions.value = { claimPass: false, lightConstellation: false, claimSolar: false, exchange: false }
   }
 
   function clearActionMessages() {
@@ -1775,7 +827,7 @@ export const useActivityCenterStore = defineStore('activity-center', () => {
   function applySnapshot(value: unknown, clientStartedAt = Date.now()) {
     const normalized = normalizeActivitySnapshot(value)
     snapshot.value = normalized
-    const serverTime = [normalized.serverTime, normalized.season?.serverTime, normalized.shop?.serverTime, normalized.solarTerms?.serverTime, normalized.constellation?.serverTime, normalized.qixi?.serverTime, normalized.charity?.serverTime, normalized.weather?.serverTime]
+    const serverTime = [normalized.serverTime, normalized.season?.serverTime, normalized.shop?.serverTime, normalized.solarTerms?.serverTime, normalized.constellation?.serverTime]
       .find(value => value !== null && value !== undefined)
     if (serverTime !== undefined && serverTime !== null)
       serverClockOffset.value = serverTime - Math.round((clientStartedAt + Date.now()) / 2)
@@ -1789,7 +841,7 @@ export const useActivityCenterStore = defineStore('activity-center', () => {
     return responsePayload(response.data)
   }
 
-  async function loadDetails(accountId: string, gameplayKey: ActivityGameplayKey) {
+  async function loadDetails(accountId: string) {
     const requestedAccountId = String(accountId || '').trim()
     if (!requestedAccountId)
       return false
@@ -1798,42 +850,14 @@ export const useActivityCenterStore = defineStore('activity-center', () => {
     loading.value = true
     error.value = ''
     try {
-      let detail: unknown
-      let detailKey: 'season' | 'qixi' | 'qingMei' | 'charity' | 'weather' | null = null
-      if (gameplayKey === 'qixi') {
-        const response = await api.get('/api/activity-center/qixi', { headers: { 'x-account-id': requestedAccountId }, skipErrorToast: true } as any)
-        detail = responsePayload(response.data)
-        detailKey = 'qixi'
-      }
-      else if (gameplayKey === 'qingmei') {
-        const response = await api.get('/api/activity-center/qingmei', { headers: { 'x-account-id': requestedAccountId }, skipErrorToast: true } as any)
-        detail = responsePayload(response.data)
-        detailKey = 'qingMei'
-      }
-      else if (gameplayKey === 'charity') {
-        const response = await api.get('/api/activity-center/charity-red-flower', { headers: { 'x-account-id': requestedAccountId }, skipErrorToast: true } as any)
-        detail = responsePayload(response.data)
-        detailKey = 'charity'
-      }
-      else if (gameplayKey === 'weather') {
-        const response = await api.get('/api/activity-center/weather', { headers: { 'x-account-id': requestedAccountId }, skipErrorToast: true } as any)
-        detail = responsePayload(response.data)
-        detailKey = 'weather'
-      }
-      else {
-        const response = await api.get('/api/activity-center/stellar', { headers: { 'x-account-id': requestedAccountId }, skipErrorToast: true } as any)
-        detail = responsePayload(response.data)
-      }
+      const response = await api.get('/api/activity-center/stellar', {
+        headers: { 'x-account-id': requestedAccountId },
+        skipErrorToast: true,
+      } as any)
       if (!isCurrent(version, requestedAccountId))
         return false
-      if (detailKey) {
-        const current = record(snapshot.value)
-        applySnapshot({ ...current, [detailKey]: detail }, clientStartedAt)
-      }
-      else {
-        const current = record(snapshot.value)
-        applySnapshot({ ...current, ...record(detail), activities: snapshot.value.activities }, clientStartedAt)
-      }
+      const detail = responsePayload(response.data)
+      applySnapshot({ ...snapshot.value, ...record(detail), activities: snapshot.value.activities }, clientStartedAt)
       return true
     }
     catch (detailError) {
@@ -1861,7 +885,6 @@ export const useActivityCenterStore = defineStore('activity-center', () => {
       snapshot.value = normalizeActivitySnapshot({})
       loadedAccountId.value = ''
       serverClockOffset.value = 0
-      clearWeatherFriends()
     }
 
     try {
@@ -1923,57 +946,11 @@ export const useActivityCenterStore = defineStore('activity-center', () => {
       if (!isCurrent(version, requestedAccountId))
         return false
       const resultRecord = record(result)
-      if (path.startsWith('/weather/')) {
-        const mutationFriend = record(resultRecord.friend)
-        if (Object.keys(mutationFriend).length > 0)
-          mergeWeatherFriends([normalizeWeatherFriend(mutationFriend)])
-        const mutationFriends = records(resultRecord.friends)
-        if (mutationFriends.length > 0)
-          mergeWeatherFriends(mutationFriends.map(normalizeWeatherFriend))
-      }
       const mutationSnapshot = first(resultRecord.snapshot, resultRecord.activityCenter, resultRecord.activity_center)
-      if (mutationSnapshot) {
-        const mutationRecord = record(mutationSnapshot)
-        if (path.startsWith('/weather/') && !Object.prototype.hasOwnProperty.call(mutationRecord, 'weather')) {
-          const current = record(snapshot.value)
-          applySnapshot({ ...current, weather: mutationSnapshot })
-        }
-        else if (path.startsWith('/charity-red-flower/') && !Object.prototype.hasOwnProperty.call(mutationRecord, 'charity')) {
-          const current = record(snapshot.value)
-          const charityActions = record(mutationRecord.actions)
-          applySnapshot({
-            ...current,
-            charity: mutationSnapshot,
-            actions: {
-              ...record(current.actions),
-              charityClaimSeeds: charityActions.claimSeeds,
-              charityDonateLove: charityActions.donateLove,
-              charityClaimDailyGift: charityActions.claimDailyGift,
-            },
-          })
-        }
-        else {
-          applySnapshot(mutationSnapshot)
-        }
-      }
-      else {
+      if (mutationSnapshot)
+        applySnapshot(mutationSnapshot)
+      else
         await load(requestedAccountId, true)
-      }
-      if (key === 'claimCharityProgress') {
-        const claimedTarget = text(resultRecord.target)
-        const currentCharity = snapshot.value.charity
-        if (claimedTarget && currentCharity) {
-          snapshot.value = {
-            ...snapshot.value,
-            charity: {
-              ...currentCharity,
-              progressRewards: currentCharity.progressRewards.map(reward => reward.target === claimedTarget
-                ? { ...reward, claimed: true, claimable: false }
-                : reward),
-            },
-          }
-        }
-      }
       const rewards = records(resultRecord.rewards).map(normalizeItem).filter(item => item.id || item.name)
       const rewardSummary = rewards.map(item => `${item.name || item.id}${item.count ? ` ×${item.count}` : ''}`).join('、')
       if (!options.silentSuccess)
@@ -2006,148 +983,6 @@ export const useActivityCenterStore = defineStore('activity-center', () => {
     return mutate('exchange', '/shop/exchange', accountId, { goodsId, count })
   }
 
-  function claimQixiBridgeRewards(accountId: string) {
-    return mutate('claimQixiBridge', '/qixi/bridge/claim', accountId)
-  }
-
-  function giftQixiSachet(accountId: string, friendGid: string, messageTextId = 15) {
-    return mutate('giftQixiSachet', '/qixi/gift', accountId, { friendGid, messageTextId })
-  }
-
-  function claimQingMeiDailySeed(accountId: string) {
-    return mutate('claimQingMeiSeed', '/qingmei/daily-seed/claim', accountId)
-  }
-
-  function startQingMeiBrew(accountId: string, ingredients: Array<{ uid: string, count: number }>) {
-    return mutate('startQingMeiBrew', '/qingmei/brew/start', accountId, { ingredients })
-  }
-
-  function continueQingMeiBrew(accountId: string) {
-    return mutate('continueQingMeiBrew', '/qingmei/brew/continue', accountId)
-  }
-
-  function settleQingMeiBrew(accountId: string) {
-    return mutate('settleQingMeiBrew', '/qingmei/brew/settle', accountId)
-  }
-
-  function claimCharityRedFlowerSeeds(accountId: string) {
-    return mutate('claimCharitySeeds', '/charity-red-flower/seeds/claim', accountId)
-  }
-
-  function donateCharityRedFlowerLove(accountId: string) {
-    return mutate('donateCharityLove', '/charity-red-flower/love/donate', accountId)
-  }
-
-  function claimCharityRedFlowerDailyGift(accountId: string) {
-    return mutate('claimCharityDailyGift', '/charity-red-flower/daily-gift/claim', accountId)
-  }
-
-  function claimCharityRedFlowerProgressReward(accountId: string, target: string) {
-    return mutate('claimCharityProgress', '/charity-red-flower/progress/claim', accountId, { target })
-  }
-
-  function lightWeatherResearch(accountId: string, nodeId: string) {
-    return mutate('lightWeatherResearch', '/weather/research/light', accountId, { nodeId })
-  }
-
-  function buyWeatherBottle(accountId: string, count = 1) {
-    return mutate('buyWeatherBottle', '/weather/bottle/buy', accountId, { count })
-  }
-
-  async function loadWeatherFriends(accountId: string) {
-    const requestedAccountId = String(accountId || '').trim()
-    if (!requestedAccountId)
-      return false
-    const version = requestVersion.value
-    weatherFriendsLoading.value = true
-    try {
-      const response = await api.get('/api/activity-center/weather/friends', {
-        headers: { 'x-account-id': requestedAccountId },
-        skipErrorToast: true,
-      } as any)
-      const payload = responsePayload(response.data)
-      if (!isCurrent(version, requestedAccountId))
-        return false
-      weatherFriends.value = records(Array.isArray(payload) ? payload : record(payload).friends).map(normalizeWeatherFriend)
-      return true
-    }
-    catch (loadError) {
-      if (isCurrent(version, requestedAccountId))
-        actionError.value = errorMessage(loadError, '好友天气列表加载失败')
-      return false
-    }
-    finally {
-      weatherFriendsLoading.value = false
-    }
-  }
-
-  function mergeWeatherFriends(updates: WeatherFriendDto[]) {
-    if (updates.length === 0)
-      return
-    const updateMap = new Map(updates.map(friend => [friend.gid, friend]))
-    const current = weatherFriends.value
-    for (let index = 0; index < current.length; index += 1) {
-      const update = updateMap.get(current[index]!.gid)
-      if (!update)
-        continue
-      current[index] = update
-      updateMap.delete(update.gid)
-    }
-  }
-
-  /**
-   * 点击好友时读取这位好友的现场天气：只发一次单人扫描请求，后端命中 10 分钟缓存时不会进农场。
-   * 后端给好友农场巡查让路时回包里没有这位好友，此时保持原状态并提示稍后再点。
-   */
-  async function inspectWeatherFriend(accountId: string, friendGid: string) {
-    const requestedAccountId = String(accountId || '').trim()
-    const gid = String(friendGid || '').trim()
-    if (!requestedAccountId || !gid || Number(gid) <= 0)
-      return false
-    if (pendingActions.value.scanWeatherFriends)
-      return false
-    const version = requestVersion.value
-    pendingActions.value.scanWeatherFriends = true
-    weatherFriendInspectingGid.value = gid
-    actionError.value = ''
-    notice.value = ''
-    try {
-      const response = await api.post('/api/activity-center/weather/friends/scan', { friendGids: [gid] }, {
-        headers: { 'x-account-id': requestedAccountId },
-        skipErrorToast: true,
-        timeout: 60000,
-      } as any)
-      const result = record(responsePayload(response.data))
-      if (!isCurrent(version, requestedAccountId))
-        return false
-      const updates = records(result.friends).map(normalizeWeatherFriend)
-      mergeWeatherFriends(updates)
-      if (updates.length === 0) {
-        notice.value = '好友农场巡查正在执行，请稍后再点这位好友'
-        return false
-      }
-      return true
-    }
-    catch (inspectError) {
-      if (isCurrent(version, requestedAccountId))
-        actionError.value = errorMessage(inspectError, '好友现场天气读取失败')
-      return false
-    }
-    finally {
-      if (weatherFriendInspectingGid.value === gid)
-        weatherFriendInspectingGid.value = ''
-      pendingActions.value.scanWeatherFriends = false
-    }
-  }
-
-  function collectWeatherBottle(accountId: string, targetGid: string) {
-    return mutate('collectWeatherBottle', '/weather/bottle/collect', accountId, { targetGid })
-  }
-
-  function summonWeatherRain(accountId: string) {
-    return mutate('summonWeatherRain', '/weather/rain/summon', accountId)
-  }
-
   function lazyLoad(accountId: string) {
     return load(accountId, false)
   }
@@ -2164,13 +999,6 @@ export const useActivityCenterStore = defineStore('activity-center', () => {
     solar,
     solarTerms,
     constellation,
-    qixi,
-    qingMei,
-    charity,
-    weather,
-    weatherFriends,
-    weatherFriendsLoading,
-    weatherFriendInspectingGid,
     actions,
     tabBadges,
     loading,
@@ -2184,26 +1012,10 @@ export const useActivityCenterStore = defineStore('activity-center', () => {
     lazyLoad,
     refresh,
     loadDetails,
-    loadWeatherFriends,
     claimPass,
     lightConstellation,
     claimSolarTerm,
     exchangeStarSandGoods,
-    claimQixiBridgeRewards,
-    giftQixiSachet,
-    claimQingMeiDailySeed,
-    startQingMeiBrew,
-    continueQingMeiBrew,
-    settleQingMeiBrew,
-    claimCharityRedFlowerSeeds,
-    donateCharityRedFlowerLove,
-    claimCharityRedFlowerDailyGift,
-    claimCharityRedFlowerProgressReward,
-    lightWeatherResearch,
-    buyWeatherBottle,
-    inspectWeatherFriend,
-    collectWeatherBottle,
-    summonWeatherRain,
     clearActionMessages,
     reset,
   }

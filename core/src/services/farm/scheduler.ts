@@ -50,6 +50,14 @@ let scheduledAt = Infinity;
 let wakeQueued = false;
 let nextOrdinaryPushAt = 0;
 
+const ripeGuardLands = new Set<number>();
+let guardHasLandSnapshot = false;
+let guardAppliedKey = '';
+let guardRetryAt = 0;
+let guardOwnedDogId = 0;
+let guardDispatchedAt = 0;
+let guardHarvestAt = Infinity;
+
 // ============ 农场循环 ============
 
 function canContinueFarm(generation: number): boolean {
@@ -72,8 +80,113 @@ function isTiangongCrop(plantId: number): boolean {
     return Number(getItemById(getPlantById(plantId)?.seed_id)?.rarity) === 4;
 }
 
+function getPetGuardPlan() {
+    const config = getAutomation();
+    if (!config.pet_maturity_guard || !config.pet_guard_dog_id || !guardHasLandSnapshot) return null;
+    const leadMs = config.pet_guard_lead_seconds * 1000;
+    let maturesAt = Infinity;
+    for (const { at } of landDeadlines.values()) maturesAt = Math.min(maturesAt, at);
+    const startsAt = maturesAt - leadMs;
+    const dogId = config.pet_guard_dog_id;
+    const protect = ripeGuardLands.size > 0 || startsAt <= Date.now();
+    return { dogId, protect, startsAt, maturesAt, key: `${dogId}:${protect}` };
+}
+
+function getGuardRecallAt(): number {
+    if (!guardOwnedDogId || !getUserState().gid) return Infinity;
+    const config = getAutomation();
+    if (!config.pet_maturity_guard || config.pet_guard_dog_id !== guardOwnedDogId) {
+        return Math.max(Date.now(), guardRetryAt);
+    }
+    return Math.max(guardRetryAt, Math.min(
+        guardDispatchedAt + (config.pet_guard_max_seconds ?? 120) * 1000,
+        guardHarvestAt + (config.pet_guard_recall_seconds ?? 5) * 1000,
+    ));
+}
+
+function getFarmWakeAt(): number {
+    const recallAt = getGuardRecallAt();
+    if (!canContinueFarm(farmLoopGeneration)) return recallAt;
+    const plan = getPetGuardPlan();
+    let guardAt = Infinity;
+    if (plan && !guardOwnedDogId) {
+        if (!plan.protect) {
+            guardAppliedKey = '';
+            guardAt = plan.startsAt;
+        } else if (guardAppliedKey !== plan.key) {
+            guardAt = Math.max(Date.now(), guardRetryAt);
+        }
+    }
+    return Math.min(maturityAt, pushCheckAt, guardAt, recallAt);
+}
+
+function releasePetGuard(): void {
+    guardOwnedDogId = 0;
+    guardDispatchedAt = 0;
+    guardHarvestAt = Infinity;
+    const plan = getPetGuardPlan();
+    guardAppliedKey = plan?.protect ? plan.key : '';
+    armFarmWake();
+}
+
+function onGuardHarvest(): void {
+    if (guardOwnedDogId) guardHarvestAt = Math.min(guardHarvestAt, Date.now());
+    armFarmWake();
+}
+
+async function recallPetGuard(generation: number): Promise<void> {
+    if (getGuardRecallAt() > Date.now()) return;
+    const dogId = guardOwnedDogId;
+    const isCurrent = () => generation === farmLoopGeneration && guardOwnedDogId === dogId && !!getUserState().gid;
+    try {
+        const { applyPetMaturityGuard } = require('../pets');
+        if (await applyPetMaturityGuard(dogId, false, isCurrent) && isCurrent()) {
+            releasePetGuard();
+            guardRetryAt = 0;
+            const next = getPetGuardPlan();
+            // 长提前窗口触发安全收回后，在下一次实际成熟前补一次守护。
+            if (next?.protect && next.dogId === dogId && Number.isFinite(next.maturesAt) && next.maturesAt > Date.now()) {
+                guardAppliedKey = '';
+                guardRetryAt = Math.max(Date.now() + 5000, next.maturesAt - 10000);
+            }
+        }
+    } catch (error: any) {
+        if (!isCurrent()) return;
+        guardRetryAt = Date.now() + 30000;
+        logWarn('宠物', `资本模式收回失败: ${error.message}`, { module: 'dog', event: '资本模式', result: 'error', dogId });
+    }
+}
+
+async function syncPetGuard(generation: number, manual = false): Promise<void> {
+    const plan = getPetGuardPlan();
+    if (plan && !plan.protect) guardAppliedKey = '';
+    if (!plan?.protect || guardOwnedDogId || plan.key === guardAppliedKey || Date.now() < guardRetryAt) return;
+    const isCurrent = () => farmLoopRunning && generation === farmLoopGeneration && !!getUserState().gid
+        && (manual || canContinueFarm(generation)) && getPetGuardPlan()?.key === plan.key;
+    if (!isCurrent()) return;
+    try {
+        const { applyPetMaturityGuard } = require('../pets');
+        const result = await applyPetMaturityGuard(plan.dogId, true, isCurrent, () => {
+            // 派出回包已到，即使下一次读取失败，也保留自动召回。
+            if (generation !== farmLoopGeneration) return;
+            guardOwnedDogId = plan.dogId;
+            guardDispatchedAt = Date.now();
+            guardHarvestAt = Infinity;
+        });
+        if (generation !== farmLoopGeneration || !result) return;
+        guardAppliedKey = plan.key;
+        guardRetryAt = 0;
+    } catch (error: any) {
+        if (!isCurrent()) return;
+        guardRetryAt = Date.now() + 30000;
+        logWarn('宠物', `资本模式跳过上场: ${error.message}`, {
+            module: 'dog', event: '资本模式', result: 'error', dogId: plan.dogId,
+        });
+    }
+}
+
 function armFarmWake(): void {
-    const at = farmLoopRunning && canContinueFarm(farmLoopGeneration) ? Math.min(maturityAt, pushCheckAt) : Infinity;
+    const at = farmLoopRunning ? getFarmWakeAt() : Infinity;
     if (wakeQueued || isCheckingFarm || at === scheduledAt) return;
     farmScheduler.clear('farm_push_check');
     scheduledAt = at;
@@ -85,9 +198,13 @@ function armFarmWake(): void {
         try {
             await runExclusiveAutomationTask('farm_push_check', async () => {
                 if (generation !== farmLoopGeneration) return;
-                if (!canContinueFarm(generation)) { pendingHarvest.clear(); pushCheckAt = Infinity; return; }
-                if (Math.min(maturityAt, pushCheckAt) > Date.now()) return;
-                await runWithRequestClass('farm', checkFarm);
+                const recallDue = getGuardRecallAt() <= Date.now();
+                if (getFarmWakeAt() > Date.now()) return;
+                if (recallDue) {
+                    await runWithRequestClass('farm', () => recallPetGuard(generation));
+                    return;
+                }
+                if (canContinueFarm(generation)) await runWithRequestClass('farm', checkFarm);
             }, { detached: true });
         } finally {
             if (generation === farmLoopGeneration) { wakeQueued = false; armFarmWake(); }
@@ -98,12 +215,17 @@ function armFarmWake(): void {
 function rememberMaturity(land: any): void {
     const id = toNum(land.id);
     landDeadlines.delete(id);
+    ripeGuardLands.delete(id);
     const master = toNum(land.master_land_id);
     const phases = land.plant?.phases;
-    if (!land.unlocked || (master && master !== id) || !phases || phases.length < 2) return;
+    if (!id || !land.unlocked || (master && master !== id) || !phases?.length) return;
     const plantId = toNum(land.plant.id);
     const current = getCurrentPhase(phases, false, '', plantId)?.phase;
-    if (!current || current === PlantPhase.MATURE || current === PlantPhase.DEAD) return;
+    if (current === PlantPhase.MATURE) {
+        ripeGuardLands.add(id);
+        return;
+    }
+    if (!current || current === PlantPhase.DEAD || phases.length < 2) return;
     const last = phases[phases.length - 1];
     const mature = phases.find(isExplicitMaturePhase)
         || (getCurrentPhase([last], false, '', plantId)?.phase === PlantPhase.MATURE ? last : null);
@@ -126,6 +248,8 @@ function updateMaturityWake(): void {
 
 function observeFarmLands(lands: any[], full = false): void {
     if (full) {
+        guardHasLandSnapshot = lands.length > 0;
+        ripeGuardLands.clear();
         landDeadlines.clear();
         for (const [id, pending] of pendingHarvest) {
             const current = lands.find(land => toNum(land.id) === id);
@@ -172,6 +296,10 @@ async function checkFarm(): Promise<boolean> {
         isFirstFarmCheck = false;
         return !!(result && result.hadWork);
     } catch (err: any) {
+        const guardPlan = getPetGuardPlan();
+        if (guardPlan?.protect && guardPlan.key !== guardAppliedKey && guardRetryAt <= Date.now()) {
+            guardRetryAt = Date.now() + 30000;
+        }
         logWarn('巡田', `检查失败: ${err.message}`);
         return false;
     } finally {
@@ -221,7 +349,7 @@ function autoHarvestLandIds(status: any): number[] {
  * 催熟施肥后只重查并收获一次，避免形成请求循环。
  * 跟随收获也会走多季补肥：这批作物进入下一季后，主循环里的补肥已经跑完了。
  */
-async function harvestMatureOwnLandsOnce(actions: string[], propagateErrors: boolean = false): Promise<number> {
+async function harvestMatureOwnLandsOnce(actions: string[], propagateErrors: boolean = false, generation?: number): Promise<number> {
     let latest: any;
     try {
         latest = await getAllLands();
@@ -239,6 +367,10 @@ async function harvestMatureOwnLandsOnce(actions: string[], propagateErrors: boo
     if (harvestable.length === 0) return 0;
 
     try {
+        if (generation !== undefined) {
+            await syncPetGuard(generation);
+            if (!canContinueFarm(generation)) return 0;
+        }
         const harvestReply = await harvest(harvestable);
         actions.push(`施肥后收获${harvestable.length}`);
         recordOperation('harvest', harvestable.length);
@@ -279,6 +411,7 @@ async function runFarmOperation(
     automatic?: { generation: number; pacing: any },
 ): Promise<{ hadWork: boolean; actions: string[] }> {
     const actions: string[] = [];
+    const canFollowUp = () => farmLoopRunning && canContinueFarm(automatic?.generation ?? farmLoopGeneration);
     const harvestedLandIds: number[] = [];
     const harvestReply: { land: any[] } = { land: [] };
     const pushedIds = new Set<number>();
@@ -309,6 +442,10 @@ async function runFarmOperation(
         pendingHarvest.clear();
         if (lands.length && isAutomationOn('farm_push')) {
             const ids = autoHarvestLandIds(analyzeLands(lands, false, getUserState().gid));
+            if (ids.length) {
+                await syncPetGuard(automatic.generation);
+                if (!canContinueFarm(automatic.generation)) return { hadWork: actions.length > 0, actions };
+            }
             for (const id of ids) pushedIds.add(id);
             await collectHarvest(ids, lands, false);
         }
@@ -360,7 +497,11 @@ async function runFarmOperation(
             await collectHarvest(ids, lands, !pushedIds.size && ids.length === status.harvestable.length);
         }
     };
-    if (automatic) await harvestFromRead();
+    if (automatic) {
+        await syncPetGuard(automatic.generation);
+        if (!canContinueFarm(automatic.generation)) return { hadWork: actions.length > 0, actions };
+        await harvestFromRead();
+    }
 
     // 执行一键务农 (除草+除虫+浇水) - 串行执行以降低并发压力
     if (opType === 'all' || opType === 'clear') {
@@ -413,10 +554,13 @@ async function runFarmOperation(
 
     // 执行收获
     let postHarvest: any = null;
-    if (!automatic && (opType === 'all' || opType === 'harvest')) await harvestFromRead();
+    if (!automatic && (opType === 'all' || opType === 'harvest')) {
+        await syncPetGuard(farmLoopGeneration, true);
+        await harvestFromRead();
+    }
 
     // 执行种植
-    if (opType === 'all' || opType === 'plant') {
+    if (opType === 'plant' || (opType === 'all' && canFollowUp())) {
         const allEmptyLands: number[] = [...new Set(status.empty)] as number[];
         let allDeadLands: number[] = [...new Set(status.dead)] as number[];
 
@@ -429,10 +573,11 @@ async function runFarmOperation(
         // 注意：如果是单纯点"一键种植"，harvestedLandIds 为空，只种当前的空地/死地
         if (allDeadLands.length > 0 || allEmptyLands.length > 0) {
             try {
-                if (automatic && !canContinueFarm(automatic.generation)) return { hadWork: actions.length > 0, actions };
+                if (opType === 'all' && !canFollowUp()) return { hadWork: actions.length > 0, actions };
                 fertilizerSnapshot = undefined;
                 const plantResult = await autoPlantEmptyLands(allDeadLands, allEmptyLands, {
                     propagateErrors, knownLands: lands,
+                    automatic: !!automatic,
                     pacing: automatic ? automatic.pacing : { lastPlantAt: null, delaySeconds: 0 },
                 });
                 const plantedCount = Array.isArray(plantResult?.plantedLands) ? plantResult.plantedLands.length : 0;
@@ -453,7 +598,7 @@ async function runFarmOperation(
     }
 
     // 执行土地解锁/升级（手动 upgrade 总是执行；自动 all 受开关控制）
-    const shouldAutoUpgrade = opType === 'all' && isAutomationOn('land_upgrade');
+    const shouldAutoUpgrade = opType === 'all' && canFollowUp() && isAutomationOn('land_upgrade');
     if (shouldAutoUpgrade || opType === 'upgrade') {
         if (status.unlockable.length > 0 || status.upgradable.length > 0) fertilizerSnapshot = undefined;
         if (status.unlockable.length > 0) {
@@ -503,8 +648,7 @@ async function runFarmOperation(
         }
     }
 
-    if (opType === 'all') {
-        if (automatic && !canContinueFarm(automatic.generation)) return { hadWork: actions.length > 0, actions };
+    if (opType === 'all' && canFollowUp()) {
         const automation = getAutomation();
         const fertilizerConfig = automation.fertilizer || 'none';
         const canApplyNormal = fertilizerConfig === 'normal'
@@ -557,7 +701,7 @@ async function runFarmOperation(
                 const count = await runRipeningFertilizer(getAutomation(), fertilizerSnapshot, propagateErrors);
                 if (count > 0) {
                     actions.push(`催熟${count}`);
-                    await harvestMatureOwnLandsOnce(actions, propagateErrors);
+                    await harvestMatureOwnLandsOnce(actions, propagateErrors, automatic?.generation);
                 }
             } catch (e: any) {
                 logWarn('施肥', `巡田时施肥失败: ${e.message}`);
@@ -565,6 +709,8 @@ async function runFarmOperation(
             }
         }
     }
+    if (automatic) await syncPetGuard(automatic.generation);
+
     // 日志
     const actionStr = actions.length > 0 ? ` → ${actions.join('/')}` : '';
     if (actions.length > 0) {
@@ -592,6 +738,7 @@ function startFarmCheckLoop(options: { externalScheduler?: boolean } = {}): void
     externalSchedulerMode = !!options.externalScheduler;
     farmLoopRunning = true;
     networkEvents.on('ownFarmLandsUpdated', observeFarmLands);
+    networkEvents.on('farmHarvested', onGuardHarvest);
     networkEvents.on('landsChanged', onLandsChangedPush);
     networkEvents.on('farmSocialEventsChanged', onFarmSocialEventsChangedPush);
     if (!externalSchedulerMode) {
@@ -633,12 +780,21 @@ function onFarmSocialEventsChangedPush(events: any[]): void {
     if (isAutomationOn('farm_push')) queuePushCheck(false, true, events.length);
 }
 
-function stopFarmCheckLoop(): void {
+function stopFarmCheckLoop({ preservePetGuard = false } = {}): void {
     farmLoopRunning = false;
     farmLoopGeneration++;
     automaticPlantPacing = { lastPlantAt: null, defer: true };
     externalSchedulerMode = false;
     landDeadlines.clear();
+    ripeGuardLands.clear();
+    guardHasLandSnapshot = false;
+    guardAppliedKey = '';
+    guardRetryAt = 0;
+    if (!preservePetGuard) {
+        guardOwnedDogId = 0;
+        guardDispatchedAt = 0;
+        guardHarvestAt = Infinity;
+    }
     pendingHarvest.clear();
     lastHarvestAttempt.clear();
     maturityAt = pushCheckAt = scheduledAt = Infinity;
@@ -646,6 +802,7 @@ function stopFarmCheckLoop(): void {
     wakeQueued = false;
     farmScheduler.clearAll();
     networkEvents.removeListener('ownFarmLandsUpdated', observeFarmLands);
+    networkEvents.removeListener('farmHarvested', onGuardHarvest);
     networkEvents.removeListener('landsChanged', onLandsChangedPush);
     networkEvents.removeListener('farmSocialEventsChanged', onFarmSocialEventsChangedPush);
     // 停止化肥自动购买检测定时器
@@ -654,6 +811,11 @@ function stopFarmCheckLoop(): void {
 
 function refreshFarmCheckLoop(delayMs: number = 200): void {
     if (!farmLoopRunning) return;
+    const config = getAutomation();
+    if (!config.pet_maturity_guard || !config.pet_guard_dog_id) guardAppliedKey = '';
+    if (guardOwnedDogId && (!config.pet_maturity_guard || config.pet_guard_dog_id !== guardOwnedDogId)) {
+        guardRetryAt = 0;
+    }
     if (!canContinueFarm(farmLoopGeneration) || !isAutomationOn('farm_push')) {
         pendingHarvest.clear();
         pushCheckAt = Infinity;
@@ -680,7 +842,10 @@ function startFertilizerBuyCheckTimer(): void {
     const intervalMs: number = intervalMinutes * 60 * 1000;
 
     farmScheduler.setIntervalTask('fertilizer_buy_check', intervalMs, () => {
-        runExclusiveAutomationTask('fertilizer_buy_check', checkFertilizerBuyOnce).catch(() => null);
+        const generation = farmLoopGeneration;
+        runExclusiveAutomationTask('fertilizer_buy_check', async () => {
+            if (farmLoopRunning && generation === farmLoopGeneration) await checkFertilizerBuyOnce();
+        }).catch(() => null);
     });
 
     log('农场', `化肥自动购买检测定时器已启动，间隔 ${intervalMinutes} 分钟`, {
@@ -735,6 +900,7 @@ module.exports = {
     onFarmSocialEventsChangedPush,
     stopFarmCheckLoop,
     refreshFarmCheckLoop,
+    releasePetGuard,
     startFertilizerBuyCheckTimer,
     stopFertilizerBuyCheckTimer,
     checkFertilizerBuyOnce,

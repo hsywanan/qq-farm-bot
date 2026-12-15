@@ -32,6 +32,9 @@ importers:
       node-fetch:
         specifier: ^2.7.0
         version: 2.7.0
+      node-sqlite3-wasm:
+        specifier: 0.8.58
+        version: 0.8.58
       protobufjs:
         specifier: ^8.0.0
         version: 8.0.0
@@ -2697,6 +2700,9 @@ packages:
 
   node-releases@2.0.27:
     resolution: {integrity: sha512-nmh3lCkYZ3grZvqcCH+fjmQ7X+H0OeZgP40OierEaAptX4XofMh5kwNbWh7lBduUzCcV/8kZ+NDLCwm2iorIlA==}
+
+  node-sqlite3-wasm@0.8.58:
+    resolution: {integrity: sha512-oXh7/N26JzIZF2jLq6sOUzyT0vh97uyg2259budPaaDFE7vaR1F4RqWT3wc0u7N3zJEup0EPr78jgVypr4/7yQ==}
 
   nprogress@0.2.0:
     resolution: {integrity: sha512-I19aIingLgR1fmhftnbWWO3dXc0hSxqHQHQb3H8m+K3TnEn/iSeTZZOyvKXWqQESMwuUVnatlCnZdLBZZt2VSA==}
@@ -6370,6 +6376,8 @@ snapshots:
       whatwg-url: 5.0.0
 
   node-releases@2.0.27: {}
+
+  node-sqlite3-wasm@0.8.58: {}
 
   nprogress@0.2.0: {}
 

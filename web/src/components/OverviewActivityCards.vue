@@ -9,25 +9,21 @@ defineProps<{
 </script>
 
 <template>
-  <section class="flex flex-col farm-card rounded-2xl bg-white p-6 shadow-md dark:bg-gray-800">
-    <h3 class="mb-4 flex items-center gap-2 text-lg font-display font-medium">
-      <span class="i-carbon-time" aria-hidden="true" />下次巡查倒计时
-    </h3>
-    <div class="flex flex-col justify-center gap-4">
-      <div v-for="item in patrols" :key="item.label" class="flex items-center justify-between gap-2">
-        <div class="flex items-center gap-2 text-gray-700 dark:text-gray-300">
-          <span :class="item.icon" class="shrink-0 text-lg" aria-hidden="true" />
+  <section class="patrol-panel">
+    <h2 class="activity-heading">下次巡查</h2>
+    <div class="patrol-list">
+      <div v-for="item in patrols" :key="item.label" class="patrol-row">
+        <div class="patrol-row__label">
+          <span class="i-carbon-time" aria-hidden="true" />
           <span>{{ item.label }}</span>
         </div>
-        <strong class="whitespace-nowrap text-lg tabular-nums">{{ item.value }}</strong>
+        <strong>{{ item.value }}</strong>
       </div>
     </div>
   </section>
 
-  <section class="farm-card rounded-2xl bg-white p-5 shadow-md dark:bg-gray-800">
-    <h3 class="mb-3 flex items-center gap-2 text-lg font-display font-medium">
-      <span class="i-carbon-chart-column" aria-hidden="true" />今日统计
-    </h3>
+  <section class="operations-panel">
+    <h2 class="activity-heading">今日统计</h2>
     <EmptyState
       v-if="!online"
       bare
@@ -35,17 +31,35 @@ defineProps<{
       description="启动账号后显示今日收获与互动统计"
       icon="i-carbon-connection-signal-off"
     />
-    <div v-else class="grid grid-cols-2 gap-2 2xl:gap-3">
+    <div v-else class="operations-grid">
       <div
         v-for="item in operations" :key="item.key"
-        class="flex items-center justify-between gap-2 rounded-xl bg-gray-50 px-3 py-2 transition-transform hover:scale-105 dark:bg-gray-700/30"
+        class="operation-item"
       >
         <span class="min-w-0 flex items-center gap-2">
-          <span v-if="item.icon" :class="item.icon" class="shrink-0 select-none text-base 2xl:text-lg" aria-hidden="true" />
-          <span class="text-xs text-gray-500 2xl:text-sm">{{ item.label }}</span>
+          <span v-if="item.icon" :class="item.icon" class="operation-item__icon" aria-hidden="true" />
+          <span>{{ item.label }}</span>
         </span>
-        <strong class="text-sm tabular-nums 2xl:text-base">{{ item.count }}</strong>
+        <strong>{{ item.count }}</strong>
       </div>
     </div>
   </section>
 </template>
+
+<style scoped>
+.patrol-panel,.operations-panel { min-width:0; padding:24px; border:1px solid var(--ui-border); border-radius:16px; background:var(--ui-surface-solid); }
+.activity-heading { font-size:17px; font-weight:600; letter-spacing:-.3px; margin:0 0 18px; }
+.patrol-row { display:flex; justify-content:space-between; align-items:center; min-height:48px; gap:12px; }
+.patrol-row + .patrol-row { border-top:1px solid var(--ui-border); }
+.patrol-row__label { display:flex; align-items:center; gap:8px; font-size:13px; color:var(--ui-muted); }
+.patrol-row strong { font-size:18px; font-weight:500; font-variant-numeric:tabular-nums; white-space:nowrap; }
+.operations-grid { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:22px 16px; }
+.operation-item { display:flex; flex-direction:column; gap:8px; }
+.operation-item > span { color:var(--ui-muted); font-size:11px; }
+.operation-item__icon { width:14px; height:14px; }
+.operation-item strong { font-size:22px; font-weight:500; line-height:1; font-variant-numeric:tabular-nums; }
+.operations-panel :deep(.empty-state) { padding-block:16px; }
+@media (max-width:767px) { .operations-grid { grid-template-columns:repeat(4,minmax(0,1fr)); gap:24px 12px; } }
+@media (max-width:639px) { .patrol-panel,.operations-panel { padding:20px; } }
+@media (max-width:359px) { .operations-grid { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+</style>

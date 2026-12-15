@@ -137,12 +137,13 @@ async function switchSpace(target: GameSpace) {
 <style scoped>
 .space-picker {
   display: grid;
+  min-width: 164px;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 3px;
   padding: 3px;
-  border: 1px solid var(--ui-border-strong);
+  border: 0;
   border-radius: 10px;
-  background: var(--glass-input);
+  background: var(--ui-bg-soft);
 }
 
 .space-picker__button {
@@ -151,19 +152,21 @@ async function switchSpace(target: GameSpace) {
   align-items: center;
   justify-content: center;
   gap: 6px;
+  padding: 5px 12px;
   border-radius: 7px;
   color: var(--theme-text);
-  font-size: 14px;
+  font-size: 13px;
   font-weight: 600;
   transition: background-color 150ms ease, color 150ms ease;
 }
 
 .space-picker__button[aria-pressed='true'] {
-  color: var(--theme-primary);
-  background: color-mix(in srgb, var(--theme-primary) 17%, var(--glass-card));
+  color: var(--ui-ink);
+  background: var(--ui-segment-selected);
+  box-shadow: var(--ui-segment-shadow);
 }
 
-.space-picker__button:not(:disabled):hover {
+.space-picker__button:not(:disabled):not([aria-pressed='true']):hover {
   background: color-mix(in srgb, var(--theme-primary) 25%, var(--glass-card));
 }
 
@@ -178,5 +181,8 @@ async function switchSpace(target: GameSpace) {
 
 .game-space-switch--collapsed {
   width: 100%;
+}
+@media (prefers-reduced-motion: reduce) {
+  .space-picker__button { transition:none; }
 }
 </style>

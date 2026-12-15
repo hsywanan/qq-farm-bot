@@ -1,4 +1,5 @@
 export {};
+import { getGrowthPlantingNeeds } from './farm/growth-planting';
 /**
  * 任务系统 - 自动领取任务奖励
  */
@@ -9,6 +10,7 @@ const { types } = require('../utils/proto');
 const { toLong, toNum, log, logWarn, sleep, getSystemDateKey } = require('../utils/utils');
 const { createScheduler } = require('./scheduler');
 const { recordOperation } = require('./stats');
+const { getItemById, getItemImageById } = require('../config/gameConfig');
 
 let checking: boolean = false;
 let taskClaimDoneDateKey: string = '';
@@ -56,31 +58,6 @@ async function reportClientProgress(taskId: number, progress: number): Promise<a
     return types.ClientReportProgressReply.decode(replyBody);
 }
 
-async function claimAllIllustratedRewards(): Promise<any> {
-    if (!types.ClaimAllRewardsV2Request || !types.ClaimAllRewardsV2Reply) {
-        return { items: [], bonus_items: [] };
-    }
-    const body: Uint8Array = types.ClaimAllRewardsV2Request.encode(types.ClaimAllRewardsV2Request.create({
-        type: 1,
-    })).finish();
-    const { body: replyBody } = await sendMsgAsync('gamepb.illustratedpb.IllustratedService', 'ClaimAllRewardsV2', body);
-    return types.ClaimAllRewardsV2Reply.decode(replyBody);
-}
-
-async function getTicketBalanceFromBag(): Promise<number> {
-    try {
-        const { getBag, getBagItems } = require('./warehouse');
-        const rep: any = await getBag();
-        const items: any[] = getBagItems(rep);
-        for (const it of (items || [])) {
-            if (toNum(it && it.id) === 1002) return Math.max(0, toNum(it && it.count));
-        }
-        return 0;
-    } catch {
-        return 0;
-    }
-}
-
 // ============ 任务分析 ============
 
 function formatTask(t: any, category: string = 'main'): any {
@@ -93,7 +70,7 @@ function formatTask(t: any, category: string = 'main'): any {
         isClaimed: t.is_claimed,
         isUnlocked: t.is_unlocked,
         shareMultiple: toNum(t.share_multiple),
-        rewards: (t.rewards || []).map((r: any) => ({ id: toNum(r.id), count: toNum(r.count) })),
+        rewards: (t.rewards || []).map((r: any) => ({ id: toNum(r.id), count: toNum(r.count), name: getItemById(toNum(r.id))?.name || `道具${toNum(r.id)}`, image: getItemImageById(toNum(r.id)) })),
         canClaim: t.is_unlocked && !t.is_claimed && toNum(t.progress) >= toNum(t.total_progress) && toNum(t.total_progress) > 0
     };
 }
@@ -210,33 +187,6 @@ async function checkAndClaimActives(actives: any[]): Promise<{ scanned: number; 
         }
     }
     return { scanned, claimed, errors };
-}
-
-async function checkAndClaimIllustratedRewards(): Promise<boolean> {
-    try {
-        const beforeTicket: number = await getTicketBalanceFromBag();
-        const reply: any = await claimAllIllustratedRewards();
-        const items: any[] = [
-            ...(Array.isArray(reply && reply.total_rewards) ? reply.total_rewards : []),
-        ];
-        const afterTicket: number = await getTicketBalanceFromBag();
-        const gainTicket: number = Math.max(0, afterTicket - beforeTicket);
-        if (gainTicket < 200) return false;
-
-        log('任务', `领取成功: 点券${gainTicket}`, {
-            module: 'task',
-            event: '图鉴奖励',
-            result: 'ok',
-            scope: 'illustrated',
-            count: items.length,
-        });
-        taskClaimDoneDateKey = getSystemDateKey();
-        taskClaimLastAt = Date.now();
-        recordOperation('taskClaim', 1);
-        return true;
-    } catch {
-        return false;
-    }
 }
 
 // ============ 客户端上报类成长任务 ============
@@ -408,7 +358,6 @@ function initTaskSystem(): void {
     networkEvents.on('taskInfoNotify', onTaskInfoNotify);
     taskScheduler.setTimeoutTask('task_init_bootstrap', 4000, () => require('./automation-lock').runExclusiveAutomationTask('task_init', async () => {
         await checkAndClaimTasks();
-        if (isAutomationOn('task')) await checkAndClaimIllustratedRewards();
     }, { detached: true }));
 }
 
@@ -419,6 +368,10 @@ function cleanupTaskSystem(): void {
 }
 
 module.exports = {
+    getCurrentGrowthPlantingNeeds: async () => {
+        const reply = await getTaskInfo();
+        return getGrowthPlantingNeeds(normalizeTaskInfo(reply?.task_info).growthTasks);
+    },
     checkAndClaimTasks,
     initTaskSystem,
     cleanupTaskSystem,
@@ -457,6 +410,7 @@ module.exports = {
                 pendingCount: pendingDaily.length,
                 completedCount,
                 totalCount: 3,
+                tasks: [...dailyAll, ...normalizeTaskInfo(ti).otherTasks].map(task => formatTask(task, 'daily')),
             };
         } catch (error) {
             if (propagateErrors) throw error;
@@ -483,6 +437,7 @@ module.exports = {
                 const isUnlocked: boolean = !!(t && t.is_unlocked);
                 const isCompleted: boolean = totalProgress > 0 && progress >= totalProgress;
                 return {
+                    ...formatTask(t, 'growth'),
                     id: toNum(t && t.id),
                     desc: (t && t.desc) || `成长任务#${toNum(t && t.id)}`,
                     progress,

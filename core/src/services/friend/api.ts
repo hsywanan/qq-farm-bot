@@ -238,11 +238,20 @@ export async function helpFarming(friendGid: number, landIds: number[], stopWhen
     }
 }
 
+export function canStealFromFriend(friendGid: number): boolean {
+    const accountId = process.env.FARM_ACCOUNT_ID;
+    if (!accountId) return true;
+    const policy = require('../../models/friend-management');
+    return !policy.isStealBlocked(policy.getFriendManagement(accountId), String(friendGid), require('../../utils/utils').getSystemClockMinutes());
+}
+
 export async function stealHarvest(friendGid: number, landIds: number[]): Promise<any> {
+ if (!canStealFromFriend(friendGid))
+   throw Object.assign(new Error('该好友已禁止偷取或处于偷取静默时段'), {code:'FRIEND_STEAL_BLOCKED'});
     const body: Uint8Array = types.HarvestRequest.encode(types.HarvestRequest.create({
         land_ids: landIds,
         host_gid: toLong(friendGid),
-        is_all: true,
+        is_all: false,
     })).finish();
     const { body: replyBody } = await sendMsgAsync('gamepb.plantpb.PlantService', 'Harvest', body);
     const reply: any = types.HarvestReply.decode(replyBody);

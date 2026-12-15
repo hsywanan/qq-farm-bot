@@ -1,6 +1,6 @@
-import mutationRules from '../../gameConfig/ranch/MCMutantInfo.json';
-import tiers from '../../gameConfig/ranch/MCRanchWeightTier.json';
-import illustratedConfig from '../../gameConfig/Illustrated.json';
+const mutationRules: typeof import('../../gameConfig/ranch/MCMutantInfo.json') = JSON.parse(require('node:fs').readFileSync(require('../../config/runtime-paths').getResourcePath('gameConfig', 'ranch/MCMutantInfo.json'), 'utf8'));
+const tiers: typeof import('../../gameConfig/ranch/MCRanchWeightTier.json') = JSON.parse(require('node:fs').readFileSync(require('../../config/runtime-paths').getResourcePath('gameConfig', 'ranch/MCRanchWeightTier.json'), 'utf8'));
+const illustratedConfig: typeof import('../../gameConfig/Illustrated.json') = JSON.parse(require('node:fs').readFileSync(require('../../config/runtime-paths').getResourcePath('gameConfig', 'Illustrated.json'), 'utf8'));
 
 export {};
 

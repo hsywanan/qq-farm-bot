@@ -127,8 +127,8 @@ onUnmounted(() => {
       <header class="merchant-card__head">
         <span class="merchant-avatar" aria-hidden="true"><span class="i-carbon-store" /></span>
         <div class="min-w-0">
-          <strong>本轮神秘货品</strong>
-          <small>{{ openedAt ? `${openedAt} 开始营业` : '限时营业' }} · 商人 #{{ mystery.npc.id }}</small>
+          <strong>本轮商品</strong>
+          <small>{{ openedAt ? `${openedAt} 开始营业` : '限时营业' }}</small>
         </div>
         <span v-if="discountLabel" class="merchant-discount">{{ discountLabel }}</span>
       </header>
@@ -231,9 +231,9 @@ onUnmounted(() => {
 /* 来访商人卡：顶部身份条带紫色点缀，下方是唯一一件货品。 */
 .merchant-card {
   width: 100%;
-  max-width: 760px;
+
   overflow: hidden;
-  border: 1px solid color-mix(in srgb, var(--ui-violet) 22%, var(--ui-border));
+  border: 1px solid var(--ui-border);
   border-radius: var(--ui-radius-card);
   background: var(--ui-surface);
   box-shadow:
@@ -247,7 +247,7 @@ onUnmounted(() => {
   gap: 12px;
   padding: 14px 18px;
   border-bottom: 1px solid var(--ui-border);
-  background: linear-gradient(90deg, var(--ui-violet-soft), transparent 75%);
+  background: var(--ui-surface-solid);
 }
 
 .merchant-card__head strong {
@@ -292,22 +292,22 @@ onUnmounted(() => {
 
 .merchant-offer {
   display: grid;
-  grid-template-columns: 84px minmax(0, 1fr) auto;
+  grid-template-columns: minmax(180px, .9fr) minmax(0, 1.1fr);
   align-items: center;
-  gap: 18px;
-  padding: 18px;
+  gap: 20px 40px;
+  padding: 32px;
 }
 
 .merchant-offer__visual {
-  position: relative;
+  grid-row:1 / 3; display:grid; place-items:center; min-height:280px; border-radius:14px; background:var(--ui-surface-soft);
 }
 
 .merchant-offer__visual :deep(.item-image) {
-  width: 84px;
-  height: 84px;
+  width: clamp(140px, 16vw, 220px);
+  height: clamp(140px, 16vw, 220px);
   border: 0;
-  border-radius: 20px;
-  background: var(--ui-surface-soft);
+  border-radius: 0;
+  background: transparent;
 }
 
 .merchant-offer__qty {
@@ -319,6 +319,7 @@ onUnmounted(() => {
 }
 
 .merchant-offer__info {
+  align-self:end;
   display: flex;
   min-width: 0;
   flex-direction: column;
@@ -332,7 +333,7 @@ onUnmounted(() => {
   gap: 8px;
   margin: 0;
   color: var(--ui-ink);
-  font-size: 17px;
+  font-size: clamp(20px, 2vw, 28px);
   font-weight: var(--fw-700);
 }
 
@@ -363,7 +364,7 @@ onUnmounted(() => {
   gap: 4px;
   margin-top: 4px;
   color: var(--ui-warning);
-  font-size: 18px;
+  font-size: 28px;
   font-variant-numeric: tabular-nums;
 }
 
@@ -374,9 +375,8 @@ onUnmounted(() => {
   background: transparent;
 }
 
-.merchant-offer__buy :deep(.n-button) {
-  min-width: 96px;
-}
+.merchant-offer__buy { grid-column:2; align-self:start; }
+.merchant-offer__buy :deep(.n-button) { min-width:160px; min-height:44px; }
 
 .merchant-hint {
   display: flex;
@@ -395,35 +395,14 @@ onUnmounted(() => {
   margin-top: 3px;
 }
 
-@media (max-width: 560px) {
-  .merchant-card__head {
-    padding: 12px 14px;
-  }
-
-  .merchant-offer {
-    grid-template-columns: 64px minmax(0, 1fr);
-    gap: 14px;
-    padding: 14px;
-  }
-
-  .merchant-offer__visual :deep(.item-image) {
-    width: 64px;
-    height: 64px;
-    border-radius: 16px;
-  }
-
-  .merchant-offer__buy {
-    grid-column: 1 / -1;
-  }
-
-  .merchant-offer__buy :deep(.n-button) {
-    width: 100%;
-    height: 38px;
-  }
-
-  .merchant-hint {
-    padding: 0 14px 12px;
-  }
+@media (max-width:639px) {
+ .merchant-card__head { padding:16px; }
+ .merchant-offer { grid-template-columns:1fr; gap:20px; padding:20px; }
+ .merchant-offer__visual { grid-row:auto; min-height:190px; }
+ .merchant-offer__visual :deep(.item-image) { width:150px; height:150px; }
+ .merchant-offer__buy { grid-column:1; }
+ .merchant-offer__buy :deep(.n-button) { width:100%; }
+ .merchant-hint { padding:0 20px 20px; }
 }
 
 .purchase-overlay {

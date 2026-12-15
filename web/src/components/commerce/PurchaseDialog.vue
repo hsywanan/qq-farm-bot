@@ -19,6 +19,7 @@ const emit = defineEmits<{
 
 const count = ref(1)
 const maxCount = computed(() => purchaseMaxCount({
+  cap: props.goods?.batchMax,
   limitRemaining: props.goods?.limit?.remaining ?? null,
   costs: props.goods?.isFree ? [] : [{ id: props.goods?.price?.id, count: props.goods?.price?.count, balance: props.goods?.price?.balance }],
 }))

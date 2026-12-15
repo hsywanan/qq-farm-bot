@@ -11,12 +11,16 @@ import { NSpin } from 'naive-ui/es/spin'
 import { NTab } from 'naive-ui/es/tabs'
 import { storeToRefs } from 'pinia'
 import { computed, ref, watch } from 'vue'
-import { getApiErrorMessage } from '@/api'
+import api, { getApiErrorMessage } from '@/api'
+import FriendRankingsPanel from '@/components/FriendRankingsPanel.vue'
+import FriendManagementPanel from '@/components/FriendManagementPanel.vue'
+import CloseFriendPanel from '@/components/CloseFriendPanel.vue'
 import CareerHarvestSteal from '@/components/CareerHarvestSteal.vue'
 import ConfirmModal from '@/components/ConfirmModal.vue'
 import LandCard from '@/components/LandCard.vue'
 import PageTabs from '@/components/PageTabs.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
+import BaseSelect from '@/components/ui/BaseSelect.vue'
 import BaseInput from '@/components/ui/BaseInput.vue'
 import BaseTextarea from '@/components/ui/BaseTextarea.vue'
 import EmptyState from '@/components/ui/EmptyState.vue'
@@ -140,6 +144,9 @@ function openGidListModal() {
 
 const TABS = [
   { key: 'friends', label: '好友列表', icon: 'i-carbon-user-multiple' },
+  {key:'rankings',label:'排行榜',icon:'i-carbon-trophy'},
+  { key: 'management', label: '号池与分组', icon: 'i-carbon-group' },
+  { key: 'close', label: '密友', icon: 'i-carbon-friendship' },
   { key: 'blacklist', label: '好友黑名单', icon: 'i-carbon-rule-cancelled' },
   { key: 'visitors', label: '最近访客', icon: 'i-carbon-recently-viewed' },
 ] as const
@@ -164,6 +171,13 @@ const confirmLoading = ref(false)
 const pendingAction = ref<(() => Promise<any>) | null>(null)
 const avatarErrorKeys = ref<Set<string>>(new Set())
 const searchKeyword = ref('')
+const selectedFriendGroup = ref<string | number>('all')
+const friendManagement = ref<any>({pool:[],groups:[]})
+const friendGroupOptions = computed(() => [{label:'全部好友',value:'all'},{label:'号池中的好友',value:'pool'},...friendManagement.value.groups.map((g:any)=>({label:g.name,value:g.id}))])
+watch([currentAccountId,activeTab],async ([id])=>{
+ friendManagement.value={pool:[],groups:[]}; if(!id)return;
+ try {const r=await api.get('/api/friends/management',{headers:{'x-account-id':String(id)},skipErrorToast:true}); if(String(id)===String(currentAccountId.value)&&r.data.ok)friendManagement.value=r.data.data;}catch{}
+},{immediate:true})
 const localKnownFriendGidSyncCooldownSec = ref<number | string>('')
 const localFriendsListCacheTtlSec = ref<number | string>('')
 const settingsBusy = computed(() => !knownFriendSettings.value || knownFriendSettingsLoading.value || knownFriendSettingsSaving.value)
@@ -228,7 +242,8 @@ const sortedFriends = computed(() => {
 
 const filteredFriends = computed(() => {
   const keyword = searchKeyword.value.trim().toLowerCase()
-  const list = sortedFriends.value
+  const gids=selectedFriendGroup.value==='pool'?friendManagement.value.pool:friendManagement.value.groups.find((g:any)=>g.id===selectedFriendGroup.value)?.gids
+  const list = selectedFriendGroup.value==='all'?sortedFriends.value:sortedFriends.value.filter((f:any)=>gids?.includes(String(f.gid)))
   if (!keyword)
     return list
 
@@ -922,13 +937,16 @@ async function handleBatchAddKnownFriendGids() {
       </NTab>
     </PageTabs>
 
-    <div class="page-toolbar panel-sticky panel-sticky--page">
-      <span class="text-sm text-gray-500">
+    <div class="page-toolbar panel-sticky panel-sticky--page" :class="{ 'friends-list-toolbar': activeTab === 'friends' }">
+      <span class="friends-toolbar-count text-sm text-gray-500">
         <template v-if="activeTab === 'friends'">共 {{ filteredFriends.length }}/{{ friends.length }} 名好友</template>
         <template v-else-if="activeTab === 'blacklist'">共 {{ blacklist.length }} 人</template>
         <template v-else>共 {{ filteredInteractRecords.length }}/{{ interactRecords.length }} 条记录</template>
       </span>
       <div v-if="activeTab === 'friends'" class="page-toolbar__actions friends-toolbar">
+        <div class="friends-group-filter">
+          <BaseSelect v-model="selectedFriendGroup" label="好友分组" :options="friendGroupOptions" />
+        </div>
         <BaseInput
           v-model="searchKeyword"
           placeholder="搜索好友名称或 GID"
@@ -939,6 +957,7 @@ async function handleBatchAddKnownFriendGids() {
           secondary
           :loading="loading"
           :disabled="!currentAccountId || !currentAccountRunning"
+          class="friends-refresh"
           title="刷新好友列表"
           aria-label="刷新好友列表"
           @click="handleRefreshFriends"
@@ -956,10 +975,13 @@ async function handleBatchAddKnownFriendGids() {
 
     <EmptyState v-else-if="!currentAccountId" title="请先选择账号" description="添加并选择账号后查看好友" icon="i-carbon-user-avatar" />
 
+    <FriendManagementPanel v-else-if="activeTab === 'management'" />
     <EmptyState v-else-if="!currentAccountRunning" title="账号未运行" description="启动账号后读取好友列表" icon="i-carbon-connection-signal-off" />
 
     <template v-else>
-      <div v-if="activeTab === 'friends'" class="space-y-4">
+      <FriendRankingsPanel v-if="activeTab === 'rankings'" />
+      <CloseFriendPanel v-else-if="activeTab === 'close'" />
+      <div v-else-if="activeTab === 'friends'" class="space-y-4">
         <form v-if="currentAccountId && isQqAccount" class="mb-4 border farm-card border-amber-200 rounded-2xl bg-white p-4 shadow-md dark:border-amber-700/50 dark:bg-gray-800" @submit.prevent="handleSaveKnownFriendSettings">
           <div class="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
             <div>
@@ -1296,6 +1318,7 @@ async function handleBatchAddKnownFriendGids() {
                 <img
                   v-if="item.avatarUrl"
                   :src="item.avatarUrl"
+                  alt=""
                   class="h-full w-full object-cover"
                   loading="lazy"
                   @error="($event.target as HTMLImageElement).style.display = 'none'"
@@ -1362,6 +1385,7 @@ async function handleBatchAddKnownFriendGids() {
               <img
                 v-if="canShowInteractAvatar(record)"
                 :src="getInteractAvatar(record)"
+                alt=""
                 class="h-full w-full object-cover"
                 loading="lazy"
                 @error="handleInteractAvatarError(record)"
@@ -1500,8 +1524,63 @@ async function handleBatchAddKnownFriendGids() {
   flex-wrap: nowrap;
 }
 
+.friends-group-filter {
+  flex: none;
+}
+
+.friends-group-filter :deep(.base-field) {
+  flex-direction: row;
+  align-items: center;
+}
+
+.friends-group-filter :deep(.base-field__label) {
+  flex: none;
+  white-space: nowrap;
+}
+
+.friends-group-filter :deep(.n-select) {
+  width: 8rem;
+}
+
 .friends-search {
   width: 16rem;
+  min-width: 0;
+}
+
+@media (max-width: 767px) {
+  .friends-list-toolbar {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    gap: 8px;
+  }
+
+  .friends-list-toolbar > .friends-toolbar {
+    display: contents;
+  }
+
+  .friends-toolbar-count {
+    grid-column: 1;
+    grid-row: 1;
+  }
+
+  .friends-group-filter {
+    grid-column: 2 / -1;
+    grid-row: 1;
+  }
+
+  .friends-group-filter :deep(.n-select) {
+    width: clamp(5.75rem, 25vw, 8rem);
+  }
+
+  .friends-search {
+    grid-column: 1 / 3;
+    grid-row: 2;
+  }
+
+  .friends-refresh {
+    grid-column: 3;
+    grid-row: 2;
+  }
 }
 
 /* 好友条目 */

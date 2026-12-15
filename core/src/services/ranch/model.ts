@@ -1,10 +1,10 @@
 import { animalMap, cubMap } from '../../config/ranch-animals';
-import cans from '../../gameConfig/ranch/MCCanConfig.json';
-import facilities from '../../gameConfig/ranch/MCFacilityConfig.json';
-import items from '../../gameConfig/ranch/MCItemInfo.json';
-import tasks from '../../gameConfig/ranch/MCTask.json';
-import levels from '../../gameConfig/ranch/BigFarmLevel.json';
-import mutations from '../../gameConfig/ranch/MCAnimalMutation.json';
+const cans: typeof import('../../gameConfig/ranch/MCCanConfig.json') = JSON.parse(require('node:fs').readFileSync(require('../../config/runtime-paths').getResourcePath('gameConfig', 'ranch/MCCanConfig.json'), 'utf8'));
+const facilities: typeof import('../../gameConfig/ranch/MCFacilityConfig.json') = JSON.parse(require('node:fs').readFileSync(require('../../config/runtime-paths').getResourcePath('gameConfig', 'ranch/MCFacilityConfig.json'), 'utf8'));
+const items: typeof import('../../gameConfig/ranch/MCItemInfo.json') = JSON.parse(require('node:fs').readFileSync(require('../../config/runtime-paths').getResourcePath('gameConfig', 'ranch/MCItemInfo.json'), 'utf8'));
+const tasks: typeof import('../../gameConfig/ranch/MCTask.json') = JSON.parse(require('node:fs').readFileSync(require('../../config/runtime-paths').getResourcePath('gameConfig', 'ranch/MCTask.json'), 'utf8'));
+const levels: typeof import('../../gameConfig/ranch/BigFarmLevel.json') = JSON.parse(require('node:fs').readFileSync(require('../../config/runtime-paths').getResourcePath('gameConfig', 'ranch/BigFarmLevel.json'), 'utf8'));
+const mutations: typeof import('../../gameConfig/ranch/MCAnimalMutation.json') = JSON.parse(require('node:fs').readFileSync(require('../../config/runtime-paths').getResourcePath('gameConfig', 'ranch/MCAnimalMutation.json'), 'utf8'));
 
 export {};
 

@@ -4,36 +4,32 @@ import type { ActivityDirectoryItemDto, ActivityGameplayKey } from '@/stores/act
 import { useNotification } from 'naive-ui/es/notification'
 import { storeToRefs } from 'pinia'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { resolveActivityGameplay } from '@/components/activity/gameplays'
-import ShareRewardActivity from '@/components/activity/ShareRewardActivity.vue'
+import PetJourneyPanel from '@/components/PetJourneyPanel.vue'
+import BaseButton from '@/components/ui/BaseButton.vue'
 import { useAccountStore } from '@/stores/account'
 import { useActivityCenterStore } from '@/stores/activity-center'
 import { useAppStore } from '@/stores/app'
-import { useFriendStore } from '@/stores/friend'
 import ActivityDirectoryPage from './activity-center/ActivityDirectoryPage.vue'
-import AutumnActivityPage from './activity-center/AutumnActivityPage.vue'
-import CharityActivityPage from './activity-center/CharityActivityPage.vue'
 import MapleMarketPage from './activity-center/MapleMarketPage.vue'
-import MilkTeaPage from './activity-center/MilkTeaPage.vue'
-import MugePage from './activity-center/MugePage.vue'
-import PetDiaryPage from './activity-center/PetDiaryPage.vue'
-import QingMeiActivityPage from './activity-center/QingMeiActivityPage.vue'
-import QixiActivityPage from './activity-center/QixiActivityPage.vue'
 import StellarActivityPage from './activity-center/StellarActivityPage.vue'
-import WeatherActivityPage from './activity-center/WeatherActivityPage.vue'
 
 const props = withDefaults(defineProps<{ space?: 'farm' | 'ranch' }>(), { space: 'farm' })
 const router = useRouter()
+const route = useRoute()
+const journeyOpen = computed(() => props.space === 'farm' && route.query.activity === 'pet-journey')
+function closeJourney() {
+  const { activity: _activity, ...query } = route.query
+  void router.replace({ query, hash: route.hash })
+}
 const notification = useNotification()
 const accountStore = useAccountStore()
 const activityStore = useActivityCenterStore()
-const friendStore = useFriendStore()
 const { currentAccountId } = storeToRefs(accountStore)
 const { season, shop, solarTerms, constellation, notice, actionError } = storeToRefs(activityStore)
 const selectedActivity = ref<ActivityGameplayKey | null>(null)
 const selectedActivityEntry = ref<ActivityDirectoryItemDto | null>(null)
-const selectedInstanceId = ref('')
 const appStore = useAppStore()
 watch(selectedActivity, (value) => {
   appStore.activityDetailOpen = !!value
@@ -54,16 +50,8 @@ async function openActivity(activity: ActivityDirectoryItemDto) {
 
   selectedActivityEntry.value = activity
   selectedActivity.value = gameplay.module.key
-  selectedInstanceId.value = activity.instanceId || activity.activityIds.find(id => ['2026092501', '2026110104'].includes(id)) || ''
-  if (['pet', 'wish', 'happy', 'milk', 'muge', 'maple'].includes(gameplay.module.key))
-    return
-  const detailsLoaded = await activityStore.loadDetails(accountId(), gameplay.module.key)
-  if (gameplay.module.key === 'qixi' && currentAccountId.value) {
-    await friendStore.fetchFriends(String(currentAccountId.value))
-  }
-  else if (gameplay.module.key === 'weather' && currentAccountId.value && detailsLoaded) {
-    void activityStore.loadWeatherFriends(String(currentAccountId.value))
-  }
+  if (gameplay.module.key === 'stellar')
+    await activityStore.loadDetails(accountId())
 }
 
 function goBack() {
@@ -122,43 +110,24 @@ onUnmounted(() => {
 </script>
 
 <template>
+  <section v-if="journeyOpen" class="page-stack">
+    <BaseButton variant="text" @click="closeJourney">
+      返回农场活动
+    </BaseButton>
+    <PetJourneyPanel />
+  </section>
   <ActivityDirectoryPage
-    v-if="!selectedActivity"
+    v-else-if="!selectedActivity"
     :space="space"
     @back="goBack"
     @open="openActivity"
   />
   <MapleMarketPage v-else-if="selectedActivity === 'maple' && selectedActivityEntry" :activity="selectedActivityEntry" @back="goBack" />
-  <MugePage v-else-if="selectedActivity === 'muge'" @back="goBack" />
-  <MilkTeaPage v-else-if="selectedActivity === 'milk'" @back="goBack" />
-  <ShareRewardActivity v-else-if="selectedActivity === 'happy'" :activity-id="selectedInstanceId" @back="goBack" />
-  <AutumnActivityPage
-    v-else-if="selectedActivity === 'wish'"
-    kind="wish"
-    @back="goBack"
-  />
   <StellarActivityPage
     v-else-if="selectedActivity === 'stellar'"
     :entry-tab="stellarEntryTab"
     @back="goBack"
   />
-  <QixiActivityPage
-    v-else-if="selectedActivity === 'qixi'"
-    @back="goBack"
-  />
-  <QingMeiActivityPage
-    v-else-if="selectedActivity === 'qingmei'"
-    @back="goBack"
-  />
-  <CharityActivityPage
-    v-else-if="selectedActivity === 'charity'"
-    @back="goBack"
-  />
-  <WeatherActivityPage
-    v-else-if="selectedActivity === 'weather'"
-    @back="goBack"
-  />
-  <PetDiaryPage v-else-if="selectedActivity === 'pet'" @back="goBack" />
 </template>
 
 <style>

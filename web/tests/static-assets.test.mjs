@@ -3,16 +3,14 @@ import { readFile } from 'node:fs/promises'
 // eslint-disable-next-line test/no-import-node-test -- This project uses the Node.js test runner.
 import test from 'node:test'
 
-test('the favicon is a passive, self-contained SVG', async () => {
-  const svg = await readFile(new URL('../public/icon.svg', import.meta.url), 'utf8')
-  assert.match(svg, /<svg\b/i)
-  assert.doesNotMatch(svg, /<\s*(?:script|foreignObject|iframe|object|embed|image|use|animate\w*|set)\b/i)
-  assert.doesNotMatch(svg, /\bon[a-z]+\s*=/i)
-  assert.doesNotMatch(svg, /<!\s*(?:DOCTYPE|ENTITY)\b/i)
-  for (const reference of svg.matchAll(/\b(?:href|xlink:href)\s*=\s*(['"])(.*?)\1/gi))
-    assert.match(reference[2], /^#[\w-]+$/)
-  for (const reference of svg.matchAll(/url\(\s*['"]?([^)'"\s]+)/gi))
-    assert.match(reference[1], /^#[\w-]+$/)
+test('both favicon themes are passive PNG assets with matching dimensions', async () => {
+  for (const name of ['favicon.png', 'favicon-dark.png']) {
+    const png = await readFile(new URL(`../public/${name}`, import.meta.url))
+    assert.deepEqual([...png.subarray(0, 8)], [137, 80, 78, 71, 13, 10, 26, 10])
+    assert.equal(png.toString('ascii', 12, 16), 'IHDR')
+    assert.equal(png.readUInt32BE(16), 64)
+    assert.equal(png.readUInt32BE(20), 64)
+  }
 })
 
 test('the entry page does not load embedded documents or remote scripts', async () => {

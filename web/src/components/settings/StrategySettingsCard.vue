@@ -30,13 +30,13 @@ withDefaults(defineProps<{
 .strategy-card {
   --strategy-accent: #34845c;
   --strategy-icon: #246a47;
-  border-color: color-mix(in srgb, var(--strategy-accent) 28%, var(--glass-border)) !important;
-  transition: border-color 150ms ease;
+  border-color: var(--ui-border) !important;
+  padding: 24px;
 }
 
 .strategy-card:hover,
 .strategy-card:focus-within {
-  border-color: color-mix(in srgb, var(--strategy-accent) 65%, var(--glass-border)) !important;
+  border-color: var(--ui-border-strong) !important;
 }
 
 .strategy-card--blue {

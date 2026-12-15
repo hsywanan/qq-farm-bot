@@ -7,7 +7,7 @@ const test = require('node:test');
 const config = require('../dist/config/ranch-automation');
 const { RANCH_AUTOMATION_DEFAULTS, RANCH_SWITCH_KEYS, ranchPatrolBounds, migrateRanchAutomation } = config;
 
-function patrolHarness(overrides, friends = []) {
+function patrolHarness(overrides, friends = [], dailyOverrides = {}) {
     const automation = {
         ...RANCH_AUTOMATION_DEFAULTS,
         ...Object.fromEntries(RANCH_SWITCH_KEYS.map(key => [key, false])),
@@ -30,7 +30,7 @@ function patrolHarness(overrides, friends = []) {
             snapshot: () => ({ facilities: [], serverTime: clock.now }),
         },
         './actions': { prepareAction: async action => ({ label: action, skipped: true }) },
-        './daily': { getTaskRoutineState: routine, getShareRoutineState: routine, getBenefitRoutineState: routine },
+        './daily': { getTaskRoutineState: routine, getShareRoutineState: routine, getBenefitRoutineState: routine, ...dailyOverrides },
         './friends': {
             getInteractionQuotaResetAt: () => 0,
             automateFriend: async (gid, enabled, _yield, _report, _progress, beforeSteal) => {
@@ -125,4 +125,27 @@ test('偷取间隔只阻止再次偷取，好友清理仍可继续', async () =>
     await ranch.run();
     assert.deepEqual(calls, ['friends', 'steal:1', 'clean:1', 'clean:2']);
     assert.equal(ranch.getRoutineState().nextCheckAt, now + 45_000);
+});
+
+test('只开启每日福利时，也会按复查时间调度并优先尝试领取', async () => {
+    let plan = { doneToday: false, nextCheckAt: 0 };
+    const { ranch, clock, calls } = patrolHarness({ ranch_daily_benefit: true }, [], {
+        getBenefitRoutineState: () => plan,
+        getNextDailyResetAt: () => clock.now + 86_400_000,
+        claimBenefit: async canSubmit => {
+            assert.equal(canSubmit(), true);
+            calls.push('benefit');
+            plan = { doneToday: false, nextCheckAt: clock.now + 600_000 };
+        },
+    });
+    const start = clock.now;
+    await ranch.run();
+    assert.deepEqual(calls, ['benefit', 'own']);
+    assert.equal(ranch.getRoutineState().nextCheckAt, start + 600_000);
+    clock.now = start + 600_000;
+    plan = { doneToday: false, nextCheckAt: clock.now };
+    await ranch.run();
+    assert.deepEqual(calls, ['benefit', 'own', 'benefit', 'own']);
+    plan = { doneToday: true, nextCheckAt: 0 };
+    assert.equal(ranch.getRoutineState().nextCheckAt, clock.now + 86_400_000);
 });

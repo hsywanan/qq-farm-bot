@@ -1,30 +1,32 @@
 import type { GlobalThemeOverrides } from 'naive-ui'
+import type { ThemeAccent } from './theme-palette'
+import { themePalettes } from './theme-palette'
 
 /** 深色模式下的通用色，与 style.css 中 .dark 的 --ui-* 变量保持一致。 */
 const DARK_COMMON = {
   // 深色下字重统一减 40，避免浅色字在深底上发胖。
   fontWeight: '360',
   fontWeightStrong: '560',
-  primaryColor: '#3f9c6b',
-  primaryColorHover: '#4aab78',
-  primaryColorPressed: '#358a5d',
-  primaryColorSuppl: '#5bbd88',
+  primaryColor: '#0066cc',
+  primaryColorHover: '#1479df',
+  primaryColorPressed: '#0054a8',
+  primaryColorSuppl: '#75baff',
   infoColor: '#82b6d6',
-  successColor: '#3f9c6b',
+  successColor: '#0066cc',
   warningColor: '#e2ab5f',
   errorColor: '#ee858b',
-  bodyColor: '#111418',
-  cardColor: '#1a1f25',
-  modalColor: '#1a1f25',
-  popoverColor: '#20262d',
-  inputColor: '#161a20',
+  bodyColor: '#161617',
+  cardColor: '#242426',
+  modalColor: '#242426',
+  popoverColor: '#2c2c2e',
+  inputColor: '#242426',
   tableColor: 'transparent',
-  tableHeaderColor: '#20262d',
-  textColorBase: '#e4e8ec',
-  textColor1: '#e4e8ec',
-  textColor2: '#a3acb6',
-  textColor3: '#78818c',
-  placeholderColor: '#6b747f',
+  tableHeaderColor: '#2c2c2e',
+  textColorBase: '#f5f5f7',
+  textColor1: '#f5f5f7',
+  textColor2: '#b0b0b5',
+  textColor3: '#a1a1a6',
+  placeholderColor: '#a1a1a6',
   borderColor: 'rgba(255, 255, 255, 0.09)',
   dividerColor: 'rgba(255, 255, 255, 0.07)',
   hoverColor: 'rgba(255, 255, 255, 0.06)',
@@ -33,17 +35,21 @@ const DARK_COMMON = {
   boxShadow3: '0 20px 56px rgba(0, 0, 0, 0.48)',
 }
 
-export function createNaiveThemeOverrides(dark = false): GlobalThemeOverrides {
+export function createNaiveThemeOverrides(dark = false, accent: ThemeAccent = 'green'): GlobalThemeOverrides {
   const light = createLightOverrides()
+  const palette = themePalettes[accent]
+  const primary = { primaryColor: palette.fill, primaryColorHover: palette.hover, primaryColorPressed: palette.pressed, primaryColorSuppl: dark ? palette.text : palette.fill }
+  light.common = { ...light.common, ...primary, successColor: '#287a50' }
+  light.Switch = { ...light.Switch, railColorActive: palette.fill }
   if (!dark)
     return light
   return {
     ...light,
-    common: { ...light.common, ...DARK_COMMON },
-    Tabs: { ...light.Tabs, tabColorSegment: '#242a32' },
+    common: { ...light.common, ...DARK_COMMON, ...primary, successColor: '#65c477' },
+    Tabs: { ...light.Tabs, tabColorSegment: 'var(--ui-segment-selected)' },
     DataTable: {
       borderColor: 'rgba(255, 255, 255, 0.07)',
-      thColor: '#20262d',
+      thColor: '#2c2c2e',
       thColorHover: '#262c34',
       tdColorHover: 'rgba(255, 255, 255, 0.03)',
     },
@@ -88,7 +94,7 @@ export function createNaiveThemeOverrides(dark = false): GlobalThemeOverrides {
       textColorPressedInfo: '#ffffff',
       textColorFocusInfo: '#ffffff',
     },
-    Switch: { ...light.Switch, railColorActive: '#4aa877' },
+    Switch: { ...light.Switch, railColorActive: palette.fill },
     Modal: { boxShadow: '0 24px 64px rgba(0, 0, 0, 0.45)' },
   }
 }
@@ -96,33 +102,33 @@ export function createNaiveThemeOverrides(dark = false): GlobalThemeOverrides {
 function createLightOverrides(): GlobalThemeOverrides {
   return {
     common: {
-      primaryColor: '#438d63',
-      primaryColorHover: '#367b54',
-      primaryColorPressed: '#2d6948',
-      primaryColorSuppl: '#5aa077',
-      infoColor: '#5c8fa8',
-      successColor: '#438d63',
+      primaryColor: '#0066cc',
+      primaryColorHover: '#1479df',
+      primaryColorPressed: '#0054a8',
+      primaryColorSuppl: '#0066cc',
+      infoColor: '#0066cc',
+      successColor: '#0066cc',
       warningColor: '#c58b3f',
       errorColor: '#c95f66',
-      bodyColor: '#f3f5ef',
-      cardColor: 'rgba(255, 255, 255, 0.82)',
-      modalColor: 'rgba(255, 255, 255, 0.94)',
-      popoverColor: 'rgba(255, 255, 255, 0.94)',
-      inputColor: 'rgba(255, 255, 255, 0.72)',
+      bodyColor: '#f5f5f7',
+      cardColor: '#ffffff',
+      modalColor: '#ffffff',
+      popoverColor: '#ffffff',
+      inputColor: '#ffffff',
       tableColor: 'transparent',
-      tableHeaderColor: 'rgba(237, 243, 236, 0.88)',
-      textColorBase: '#243028',
-      textColor1: '#243028',
-      textColor2: '#667269',
-      textColor3: '#89928b',
-      borderColor: 'rgba(58, 86, 68, 0.13)',
-      dividerColor: 'rgba(58, 86, 68, 0.11)',
+      tableHeaderColor: '#f5f5f7',
+      textColorBase: '#1d1d1f',
+      textColor1: '#1d1d1f',
+      textColor2: '#636366',
+      textColor3: '#737378',
+      borderColor: '#d2d2d7',
+      dividerColor: '#e5e5ea',
       borderRadius: '8px',
       borderRadiusSmall: '6px',
-      heightSmall: '32px',
-      heightMedium: '38px',
-      heightLarge: '42px',
-      fontFamily: 'Inter, "Microsoft YaHei", "PingFang SC", ui-sans-serif, system-ui, sans-serif',
+      heightSmall: '36px',
+      heightMedium: '40px',
+      heightLarge: '44px',
+      fontFamily: '-apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif',
       fontFamilyMono: '"Cascadia Mono", "SFMono-Regular", Consolas, monospace',
       fontWeight: '400',
       fontWeightStrong: '600',
@@ -131,9 +137,9 @@ function createLightOverrides(): GlobalThemeOverrides {
       boxShadow3: '0 24px 64px rgba(55, 75, 61, 0.14)',
     },
     Button: {
-      heightSmall: '32px',
-      heightMedium: '38px',
-      heightLarge: '42px',
+      heightSmall: '36px',
+      heightMedium: '40px',
+      heightLarge: '44px',
       borderRadiusSmall: '9px',
       borderRadiusMedium: '10px',
       borderRadiusLarge: '11px',
@@ -143,9 +149,9 @@ function createLightOverrides(): GlobalThemeOverrides {
       fontWeight: '600',
     },
     Input: {
-      heightSmall: '32px',
-      heightMedium: '38px',
-      heightLarge: '42px',
+      heightSmall: '36px',
+      heightMedium: '40px',
+      heightLarge: '44px',
       borderRadius: '10px',
     },
     Select: {
@@ -161,15 +167,15 @@ function createLightOverrides(): GlobalThemeOverrides {
       boxShadow: '0 10px 30px rgba(55, 75, 61, 0.08)',
     },
     Tabs: {
-      tabColorSegment: 'rgba(232, 241, 233, 0.88)',
+      tabColorSegment: 'var(--ui-segment-selected)',
       tabBorderRadius: '10px',
       tabFontWeightActive: '600',
     },
     DataTable: {
       borderColor: 'rgba(58, 86, 68, 0.1)',
-      thColor: 'rgba(237, 243, 236, 0.88)',
-      thColorHover: 'rgba(232, 240, 233, 0.94)',
-      tdColorHover: 'rgba(239, 246, 240, 0.72)',
+      thColor: '#f5f5f7',
+      thColorHover: '#ededf0',
+      tdColorHover: '#f5f5f7',
     },
     Dialog: {
       borderRadius: '12px',
@@ -178,7 +184,7 @@ function createLightOverrides(): GlobalThemeOverrides {
       boxShadow: '0 24px 64px rgba(55, 75, 61, 0.16)',
     },
     Switch: {
-      railColorActive: '#438d63',
+      railColorActive: '#0066cc',
       boxShadowFocus: '0 0 0 3px rgba(67, 141, 99, 0.16)',
     },
   }

@@ -1,19 +1,20 @@
 <script setup lang="ts">
-import { useDateFormat, useIntervalFn, useMediaQuery, useNow } from '@vueuse/core'
+import { useIntervalFn, useMediaQuery, useNow } from '@vueuse/core'
 import { NButton } from 'naive-ui/es/button'
 import { NTooltip } from 'naive-ui/es/tooltip'
 import { storeToRefs } from 'pinia'
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import api from '@/api'
+import AccountBatchModal from '@/components/AccountBatchModal.vue'
 import AccountModal from '@/components/AccountModal.vue'
-import GameSpaceSwitch from '@/components/GameSpaceSwitch.vue'
 import RemarkModal from '@/components/RemarkModal.vue'
+import PanelVoucherRedeem from '@/components/settings/PanelVoucherRedeem.vue'
 import BrandMark from '@/components/ui/BrandMark.vue'
 import { useCopyFeedback } from '@/composables/useCopyFeedback'
 import { useUnsavedEditGuard } from '@/composables/useUnsavedEditGuard'
 import { getSpaceMenu } from '@/router/menu'
-import { getPlatformClass, getPlatformLabel, useAccountStore } from '@/stores/account'
+import { getAccountLoginLabel, getPlatformClass, useAccountStore } from '@/stores/account'
 import { useAppStore } from '@/stores/app'
 import { useAppUpdateStore } from '@/stores/app-update'
 import { useStatusStore } from '@/stores/status'
@@ -24,6 +25,8 @@ const statusStore = useStatusStore()
 const appStore = useAppStore()
 const appUpdateStore = useAppUpdateStore()
 const userStore = useUserStore()
+const showVoucherRedeem = ref(false)
+const userRoleLabel = computed(() => userStore.userInfo?.role === 'user' ? '普通用户' : '超级管理员')
 const route = useRoute()
 const router = useRouter()
 const isDesktop = useMediaQuery('(min-width: 1024px)')
@@ -45,6 +48,7 @@ const showAccountDropdown = ref(false)
 const showUserDropdown = ref(false)
 const showTokenDropdown = ref(false)
 const showAccountModal = ref(false)
+const showAccountBatchModal = ref(false)
 const showRemarkModal = ref(false)
 useUnsavedEditGuard(computed(() => showAccountModal.value || showRemarkModal.value))
 const tokenVisible = ref(false)
@@ -52,7 +56,7 @@ const { copied: tokenCopied, copy: copyText } = useCopyFeedback()
 const accountToEdit = ref<any>(null)
 const wsErrorNotifiedAt = ref<Record<string, number>>({})
 const accountAvatarErrors = ref<Set<string>>(new Set())
-const userAvatar = computed(() => String(userStore.avatar || '').trim())
+const userAvatar = computed(() => userStore.userInfo?.role === 'admin' ? '/icon.png?v=radish-20261212' : String(userStore.avatar || '').trim())
 const failedUserAvatar = ref('')
 
 function handleUserAvatarError(event: Event) {
@@ -66,7 +70,6 @@ const serverUptimeBase = ref(0)
 const serverVersion = ref('')
 const lastPingTime = ref(Date.now())
 const now = useNow({ interval: 1000 })
-const formattedTime = useDateFormat(now, 'YYYY-MM-DD HH:mm:ss')
 
 async function checkConnection() {
   try {
@@ -125,7 +128,7 @@ onBeforeUnmount(() => {
   statusStore.disconnectRealtime()
 })
 
-const platform = computed(() => getPlatformLabel(currentAccount.value?.platform))
+const platform = computed(() => getAccountLoginLabel(currentAccount.value))
 
 function getAccountAvatar(account: any) {
   if (!account)
@@ -305,12 +308,19 @@ const connectionStatus = computed(() => {
 
 const navItems = computed(() => {
   return getSpaceMenu(route.meta.gameSpace === 'ranch')
+    .filter(item => !item.meta?.adminOnly || userStore.userInfo?.role === 'admin')
     .map(item => ({
       path: item.path ? `/${item.path}` : '/',
       label: item.label,
       icon: item.icon,
+      group: item.meta?.settingsSection || item.meta?.management ? 'management' : 'workspace',
     }))
 })
+
+const navGroups = computed(() => [
+  { key: 'workspace', label: '工作空间', items: navItems.value.filter(item => item.group === 'workspace') },
+  { key: 'management', label: '配置与管理', items: navItems.value.filter(item => item.group === 'management') },
+].filter(group => group.items.length > 0))
 
 function selectAccount(acc: any) {
   accountStore.setCurrentAccount(acc)
@@ -329,6 +339,13 @@ watch(
 )
 
 watch(isSidebarCollapsed, closeFlyouts)
+watch(sidebarOpen, async (open) => {
+  if (isDesktop.value)
+    return
+  await nextTick()
+  const target = open ? '#app-sidebar button' : '#app-navigation-toggle'
+  document.querySelector<HTMLElement>(target)?.focus({ preventScroll: true })
+})
 
 async function handleLogout() {
   await userStore.logout()
@@ -352,26 +369,38 @@ async function copyToken() {
 <template>
   <aside
     id="app-sidebar"
-    class="app-sidebar fixed inset-y-0 left-0 z-50 h-full w-[248px] flex shrink-0 flex-col lg:static lg:translate-x-0"
+    class="app-sidebar fixed inset-y-0 left-0 z-50 h-full w-[240px] flex shrink-0 flex-col lg:static lg:translate-x-0"
     :class="[
       sidebarOpen ? 'translate-x-0' : '-translate-x-full',
       { 'is-collapsed': isSidebarCollapsed },
     ]"
     aria-label="主导航"
+    :inert="!isDesktop && !sidebarOpen"
+    @keydown.esc.stop="closeFlyouts"
+    @keydown.esc="appStore.closeSidebar"
   >
     <!-- Brand -->
     <div class="sidebar-brand h-15 flex items-center justify-between px-4">
       <NTooltip :disabled="!isSidebarCollapsed" placement="right" :show-arrow="false" :theme-overrides="sidebarTooltipTheme">
         <template #trigger>
-          <div class="sidebar-brand__identity min-w-0 flex items-center gap-2.5">
+          <a
+            class="sidebar-brand__identity min-w-0 flex items-center gap-2.5"
+            href="https://github.com/Foch0x97/Farm-Helper"
+            target="_blank"
+            rel="noopener noreferrer"
+            aria-label="经典农场助手项目主页（新标签页打开）"
+          >
             <BrandMark class="brand-mark" :size="28" />
             <span v-show="!isSidebarCollapsed" class="min-w-0 truncate text-sm font-display font-semibold">
-              qq农场助手
+              经典农场助手
             </span>
-          </div>
+          </a>
         </template>
-        qq农场助手
+        经典农场助手项目主页
       </NTooltip>
+      <NButton v-if="isDesktop" class="sidebar-collapse" quaternary circle aria-controls="app-sidebar" :aria-expanded="!isSidebarCollapsed" :aria-label="isSidebarCollapsed ? '展开侧栏' : '收起侧栏'" :title="isSidebarCollapsed ? '展开侧栏' : '收起侧栏'" @click="appStore.toggleSidebarCollapsed()">
+        <span :class="isSidebarCollapsed ? 'i-carbon-side-panel-open' : 'i-carbon-side-panel-close'" aria-hidden="true" />
+      </NButton>
       <!-- Mobile Close Button -->
       <NButton
         class="lg:hidden"
@@ -382,97 +411,6 @@ async function copyToken() {
       >
         <div class="i-carbon-close text-xl" />
       </NButton>
-    </div>
-
-    <!-- User Info -->
-    <div class="sidebar-section border-b border-gray-200/40 p-4 dark:border-gray-700/40">
-      <div class="group relative">
-        <NTooltip
-          :disabled="!isSidebarCollapsed || showUserDropdown"
-          placement="right"
-          :show-arrow="false"
-          :theme-overrides="sidebarTooltipTheme"
-        >
-          <template #trigger>
-            <button
-              type="button"
-              class="sidebar-control w-full flex items-center justify-between px-3 py-2.5 outline-none transition-colors duration-150"
-              style="--focus-ring: var(--theme-primary)"
-              aria-haspopup="menu"
-              :aria-expanded="showUserDropdown"
-              :aria-label="isSidebarCollapsed ? `管理员：${userStore.username || '未登录'}` : undefined"
-              @click="toggleUserDropdown"
-            >
-              <div class="flex items-center gap-3 overflow-hidden">
-                <div class="farm-avatar-ring relative h-9 w-9 shrink-0 overflow-hidden rounded-full shadow-md" style="background: var(--ui-primary-fill); padding: 2px;">
-                  <div class="admin-avatar h-full w-full flex items-center justify-center overflow-hidden rounded-full bg-gray-200 dark:bg-gray-600">
-                    <img
-                      v-if="userAvatar && userAvatar !== failedUserAvatar"
-                      :key="userAvatar"
-                      :src="userAvatar"
-                      alt=""
-                      class="h-full w-full object-cover"
-                      @error="handleUserAvatarError"
-                    >
-                    <span v-else class="i-carbon-user-avatar text-xl text-gray-500 dark:text-gray-300" aria-hidden="true" />
-                  </div>
-                  <div class="admin-star absolute z-10 h-4 w-4 flex items-center justify-center rounded-full text-[8px] shadow-sm -right-1 -top-1">
-                    <span>&#9733;</span>
-                  </div>
-                </div>
-                <div v-show="!isSidebarCollapsed" class="min-w-0 flex flex-col items-start">
-                  <span class="font-body w-full truncate text-left text-sm font-medium">
-                    {{ userStore.username || '未登录' }}
-                  </span>
-                  <div class="mt-0.5 flex items-center gap-1.5">
-                    <span
-                      class="admin-badge rounded-lg px-1.5 py-0.2 text-[10px] leading-tight font-medium"
-                    >
-                      超级管理员
-                    </span>
-                  </div>
-                </div>
-              </div>
-              <div
-                v-show="!isSidebarCollapsed"
-                class="i-carbon-chevron-down text-gray-400 transition-transform duration-200"
-                :class="{ 'rotate-180': showUserDropdown }"
-              />
-            </button>
-          </template>
-          <div class="sidebar-tooltip-content">
-            <strong>{{ userStore.username || '未登录' }}</strong>
-            <span>超级管理员 · 点击查看账户菜单</span>
-          </div>
-        </NTooltip>
-
-        <!-- User Dropdown Menu -->
-        <div
-          v-if="showUserDropdown"
-          class="sidebar-dropdown absolute left-0 right-0 top-full z-50 mt-2 overflow-hidden py-1"
-        >
-          <div class="border-b border-gray-100/60 px-4 py-2 dark:border-gray-700/60">
-            <div class="text-sm text-gray-900 font-medium dark:text-white">
-              {{ userStore.username }}
-            </div>
-            <div class="text-xs text-gray-500 dark:text-gray-400">
-              超级管理员
-            </div>
-          </div>
-          <div class="py-1">
-            <NButton
-              class="sidebar-menu-button"
-
-              quaternary block
-              type="error"
-              @click="handleLogout"
-            >
-              <div class="i-carbon-logout" />
-              <span>退出登录</span>
-            </NButton>
-          </div>
-        </div>
-      </div>
     </div>
 
     <!-- Account Selector -->
@@ -488,7 +426,7 @@ async function copyToken() {
             <button
               type="button"
               class="sidebar-control w-full flex items-center justify-between px-3 py-2.5 outline-none transition-colors duration-150"
-              aria-haspopup="menu"
+              aria-haspopup="true"
               :aria-expanded="showAccountDropdown"
               :aria-label="isSidebarCollapsed ? `农场账号：${displayName}` : undefined"
               @click="toggleAccountDropdown"
@@ -497,6 +435,7 @@ async function copyToken() {
                 <div class="h-8 w-8 flex shrink-0 items-center justify-center overflow-hidden rounded-full bg-gray-200 shadow-sm ring-2 ring-green-300/50 dark:bg-gray-600 dark:ring-green-700/50">
                   <img
                     v-if="canShowAccountAvatar(currentAccount)"
+                    alt=""
                     :src="getAccountAvatar(currentAccount)"
                     class="h-full w-full object-cover"
                     @error="handleAccountAvatarError(currentAccount)"
@@ -515,9 +454,6 @@ async function copyToken() {
                     >
                       {{ platform }}
                     </span>
-                    <span class="truncate text-xs text-gray-400">
-                      {{ currentAccount?.uin || currentAccount?.id || '未选择' }}
-                    </span>
                   </div>
                 </div>
               </div>
@@ -530,7 +466,7 @@ async function copyToken() {
           </template>
           <div class="sidebar-tooltip-content">
             <strong>{{ displayName }}</strong>
-            <span>{{ platform || '未选择平台' }} · {{ currentAccount?.uin || currentAccount?.id || '未选择账号' }}</span>
+            <span>{{ platform || '未选择平台' }}</span>
           </div>
         </NTooltip>
 
@@ -552,6 +488,7 @@ async function copyToken() {
                   <div class="h-6 w-6 flex shrink-0 items-center justify-center overflow-hidden rounded-full bg-gray-200 shadow-sm dark:bg-gray-600">
                     <img
                       v-if="canShowAccountAvatar(acc)"
+                      alt=""
                       :src="getAccountAvatar(acc)"
                       class="h-full w-full object-cover"
                       @error="handleAccountAvatarError(acc)"
@@ -564,13 +501,12 @@ async function copyToken() {
                     </span>
                     <div class="flex items-center gap-1.5">
                       <span
-                        v-if="getPlatformLabel(acc.platform)"
+                        v-if="getAccountLoginLabel(acc)"
                         class="rounded-lg px-1.5 py-0.2 text-[10px] leading-tight font-medium"
                         :class="getPlatformClass(acc.platform)"
                       >
-                        {{ getPlatformLabel(acc.platform) }}
+                        {{ getAccountLoginLabel(acc) }}
                       </span>
-                      <span class="text-xs text-gray-400">{{ acc.uin || acc.id }}</span>
                     </div>
                   </div>
                   <div v-if="currentAccount?.id === acc.id" class="i-carbon-checkmark" :style="{ color: 'var(--theme-primary)' }" />
@@ -590,12 +526,22 @@ async function copyToken() {
 
               quaternary block
               type="primary"
-              @click="showAccountModal = true; showAccountDropdown = false"
+              @click="accountToEdit = null; showAccountModal = true; showAccountDropdown = false"
             >
               <div class="i-carbon-add" />
               <span>添加账号</span>
             </NButton>
+            <NButton
+              v-if="accounts.length > 1"
+              class="sidebar-menu-button"
+              quaternary block
+              @click="showAccountBatchModal = true; showAccountDropdown = false"
+            >
+              <div class="i-carbon-list-checked" />
+              <span>批量操作</span>
+            </NButton>
             <router-link
+              v-if="userStore.userInfo?.role !== 'user'"
               :to="{ name: route.meta.gameSpace === 'ranch' ? 'ranch-Settings' : 'Settings', query: { tab: 'account' } }"
               class="account-dropdown-action"
               @click="showAccountDropdown = false"
@@ -609,7 +555,7 @@ async function copyToken() {
 
       <!-- Re-login prompt when account is stopped/disconnected -->
       <button
-        v-if="connectionStatus.text === '未连接'"
+        v-if="currentAccount && connectionStatus.text === '未连接' && (userStore.userInfo?.role !== 'user' || currentAccount.platform === 'wx')"
         type="button"
         class="sidebar-relogin-btn mt-2 w-full flex items-center gap-2 rounded-xl px-3 py-2 text-sm transition-colors font-medium"
         @click="accountToEdit = currentAccount; showAccountModal = true; showAccountDropdown = false"
@@ -619,39 +565,150 @@ async function copyToken() {
       </button>
     </div>
 
-    <div class="sidebar-space-switch shrink-0 border-b border-gray-200/40 pb-2 pt-3 dark:border-gray-700/40" :class="isSidebarCollapsed ? 'px-3' : 'px-4'">
-      <GameSpaceSwitch :collapsed="isSidebarCollapsed" />
-    </div>
-
     <!-- Navigation -->
-    <nav class="sidebar-nav flex-1 overflow-y-auto px-3 pb-4 pt-2 space-y-1">
-      <NTooltip
-        v-for="item in navItems"
-        :key="item.path"
-        :disabled="!isSidebarCollapsed"
-        placement="right"
-        :show-arrow="false"
-        :theme-overrides="sidebarTooltipTheme"
-      >
-        <template #trigger>
-          <router-link
-            :to="item.path"
-            class="sidebar-nav__link group flex items-center gap-3 rounded-lg px-3 py-2.5 transition-colors duration-150"
-            :active-class="item.path === '/' ? '' : 'font-medium'"
-            :style="{
-              color: 'var(--theme-text)',
-              opacity: '0.85',
-            }"
-            :data-nav="item.path"
-            :aria-label="isSidebarCollapsed ? item.label : undefined"
-          >
-            <span class="nav-icon" :class="item.icon" />
-            <span v-show="!isSidebarCollapsed" class="font-body">{{ item.label }}</span>
-          </router-link>
-        </template>
-        {{ item.label }}
-      </NTooltip>
+    <nav class="sidebar-nav overflow-y-auto" aria-label="工作空间与配置导航">
+      <section v-for="group in navGroups" :key="group.key" class="sidebar-nav-group" :aria-label="group.label">
+        <h2 v-show="!isSidebarCollapsed" class="sidebar-group-label">
+          {{ group.label }}
+        </h2>
+        <NTooltip
+          v-for="item in group.items"
+          :key="item.path"
+          :disabled="!isSidebarCollapsed"
+          placement="right"
+          :show-arrow="false"
+          :theme-overrides="sidebarTooltipTheme"
+        >
+          <template #trigger>
+            <router-link
+              :to="item.path"
+              class="sidebar-nav__link group flex items-center gap-3 rounded-lg px-3 py-2.5 transition-colors duration-150"
+              :active-class="item.path === '/' ? '' : 'font-medium'"
+              :style="{
+                color: 'var(--theme-text)',
+                opacity: '0.85',
+              }"
+              :data-nav="item.path"
+              :aria-label="isSidebarCollapsed ? item.label : undefined"
+            >
+              <span class="nav-icon" :class="item.icon" />
+              <span v-show="!isSidebarCollapsed" class="font-body">{{ item.label }}</span>
+            </router-link>
+          </template>
+          {{ item.label }}
+        </NTooltip>
+      </section>
     </nav>
+
+    <!-- User Info -->
+    <div class="sidebar-user sidebar-section border-b border-gray-200/40 p-4 dark:border-gray-700/40">
+      <div class="group relative">
+        <NTooltip
+          :disabled="!isSidebarCollapsed || showUserDropdown"
+          placement="right"
+          :show-arrow="false"
+          :theme-overrides="sidebarTooltipTheme"
+        >
+          <template #trigger>
+            <button
+              type="button"
+              class="sidebar-control w-full flex items-center justify-between px-3 py-2.5 outline-none transition-colors duration-150"
+              style="--focus-ring: var(--theme-primary)"
+              aria-haspopup="true"
+              :aria-expanded="showUserDropdown"
+              :aria-label="isSidebarCollapsed ? `管理员：${userStore.username || '未登录'}` : undefined"
+              @click="toggleUserDropdown"
+            >
+              <div class="flex items-center gap-3 overflow-hidden">
+                <div class="farm-avatar-ring relative h-9 w-9 shrink-0 overflow-hidden rounded-full shadow-md" style="background: var(--ui-primary-fill); padding: 2px;">
+                  <div class="admin-avatar h-full w-full flex items-center justify-center overflow-hidden rounded-full bg-gray-200 dark:bg-gray-600">
+                    <img
+                      v-if="userAvatar && userAvatar !== failedUserAvatar"
+                      :key="userAvatar"
+                      :src="userAvatar"
+                      alt=""
+                      class="h-full w-full object-cover"
+                      @error="handleUserAvatarError"
+                    >
+                    <span v-else class="i-carbon-user-avatar text-xl text-gray-500 dark:text-gray-300" aria-hidden="true" />
+                  </div>
+                  <div v-if="userStore.userInfo?.role === 'admin'" class="admin-star absolute z-10 h-4 w-4 flex items-center justify-center rounded-full text-[8px] shadow-sm -right-1 -top-1">
+                    <span>&#9733;</span>
+                  </div>
+                </div>
+                <div v-show="!isSidebarCollapsed" class="min-w-0 flex flex-col items-start">
+                  <span class="font-body w-full truncate text-left text-sm font-medium">
+                    {{ userStore.username || '未登录' }}
+                  </span>
+                  <div class="mt-0.5 flex items-center gap-1.5">
+                    <span
+                      class="admin-badge rounded-lg px-1.5 py-0.2 text-[10px] leading-tight font-medium"
+                    >
+                      {{ userRoleLabel }}
+                    </span>
+                  </div>
+                </div>
+              </div>
+              <div
+                v-show="!isSidebarCollapsed"
+                class="i-carbon-chevron-down text-gray-400 transition-transform duration-200"
+                :class="{ 'rotate-180': showUserDropdown }"
+              />
+            </button>
+          </template>
+          <div class="sidebar-tooltip-content">
+            <strong>{{ userStore.username || '未登录' }}</strong>
+            <span>{{ userRoleLabel }} · 点击查看账户菜单</span>
+          </div>
+        </NTooltip>
+
+        <!-- User Dropdown Menu -->
+        <div
+          v-if="showUserDropdown"
+          class="sidebar-user-menu sidebar-dropdown absolute left-0 right-0 top-full z-50 mt-2 overflow-hidden py-1"
+        >
+          <div class="border-b border-gray-100/60 px-4 py-2 dark:border-gray-700/60">
+            <div class="text-sm text-gray-900 font-medium dark:text-white">
+              {{ userStore.username }}
+            </div>
+            <div class="text-xs text-gray-500 dark:text-gray-400">
+              {{ userRoleLabel }}
+            </div>
+          </div>
+          <div class="py-1">
+            <NButton class="sidebar-menu-button" quaternary block @click="showUserDropdown = false; appStore.notificationsOpen = true">
+              <div class="i-carbon-notification" />
+              <span>通知中心</span>
+            </NButton>
+            <RouterLink
+              v-if="userStore.userInfo?.role === 'admin'"
+              :to="{ path: '/settings', query: { tab: 'system' }, hash: '#admin-credentials' }"
+              @click="showUserDropdown = false"
+            >
+              <NButton class="sidebar-menu-button" quaternary block>
+                <div class="i-carbon-password" />
+                <span>管理员登录设置</span>
+              </NButton>
+            </RouterLink>
+            <NButton v-if="userStore.userInfo?.role === 'user'" class="sidebar-menu-button" quaternary block @click="showUserDropdown = false; showVoucherRedeem = true">
+              <div class="i-carbon-ticket" />
+              <span>兑换卡密</span>
+            </NButton>
+            <NButton
+              class="sidebar-menu-button"
+
+              quaternary block
+              type="error"
+              @click="handleLogout"
+            >
+              <div class="i-carbon-logout" />
+              <span>退出登录</span>
+            </NButton>
+          </div>
+        </div>
+        <PanelVoucherRedeem v-if="userStore.userInfo?.role === 'user'" v-model="showVoucherRedeem" />
+      </div>
+    </div>
 
     <!-- Token Display (All Users) -->
     <div v-if="userStore.token" class="sidebar-token relative border-t border-gray-200/40 px-3 py-2 dark:border-gray-700/40">
@@ -715,7 +772,7 @@ async function copyToken() {
     </div>
 
     <!-- Footer Status -->
-    <div class="sidebar-footer relative mt-auto p-4">
+    <div class="sidebar-footer relative p-4">
       <template v-if="!isSidebarCollapsed">
         <div class="mb-2 flex items-center justify-between text-xs text-gray-500 dark:text-gray-400">
           <div class="flex items-center gap-1.5">
@@ -728,14 +785,11 @@ async function copyToken() {
           <span>{{ uptime }}</span>
         </div>
         <div class="mt-1 flex flex-col gap-0.5 text-xs text-gray-400 font-mono">
-          <div class="flex items-center justify-between">
-            <span>{{ formattedTime }}</span>
-          </div>
           <div class="flex items-center justify-between opacity-50">
             <div class="flex items-center gap-2">
               <span>Web v{{ version }}</span>
               <a
-                href="https://github.com/Foch0x97/qq-farm-bot"
+                href="https://github.com/Foch0x97/Farm-Helper"
                 target="_blank"
                 rel="noopener noreferrer"
                 title="开源地址"
@@ -764,22 +818,12 @@ async function copyToken() {
             <span>服务运行时长 {{ uptime }}</span>
           </div>
         </NTooltip>
-        <NTooltip placement="right" :show-arrow="false" :theme-overrides="sidebarTooltipTheme">
-          <template #trigger>
-            <span class="sidebar-footer__icon" tabindex="0" :aria-label="`当前时间：${formattedTime}`">
-              <span class="i-carbon-time text-lg" />
-            </span>
-          </template>
-          <div class="sidebar-tooltip-content">
-            <strong>当前时间</strong>
-            <span>{{ formattedTime }}</span>
-          </div>
-        </NTooltip>
+
         <NTooltip placement="right" :show-arrow="false" :theme-overrides="sidebarTooltipTheme">
           <template #trigger>
             <a
               class="sidebar-footer__icon"
-              href="https://github.com/Foch0x97/qq-farm-bot"
+              href="https://github.com/Foch0x97/Farm-Helper"
               target="_blank"
               rel="noopener noreferrer"
               aria-label="查看项目版本与开源地址"
@@ -805,6 +849,8 @@ async function copyToken() {
     @click="closeFlyouts"
   />
 
+  <AccountBatchModal v-model="showAccountBatchModal" />
+
   <AccountModal
     :show="showAccountModal"
     :edit-data="accountToEdit"
@@ -824,15 +870,11 @@ async function copyToken() {
 .app-sidebar {
   color: var(--ui-ink);
   border-right: 1px solid var(--ui-border);
-  background: color-mix(in srgb, var(--ui-bg) 84%, transparent);
-  box-shadow:
-    10px 0 32px rgba(55, 75, 61, 0.06),
-    inset -1px 0 0 var(--glass-highlight);
+  background: var(--ui-bg-soft);
+  box-shadow: none;
   transition:
     transform 0.2s ease,
     width 0.22s cubic-bezier(0.4, 0, 0.2, 1);
-  -webkit-backdrop-filter: blur(22px) saturate(135%);
-  backdrop-filter: blur(22px) saturate(135%);
 }
 
 .sidebar-brand {
@@ -954,8 +996,6 @@ async function copyToken() {
   box-shadow:
     inset 0 1px 0 var(--glass-highlight),
     var(--ui-shadow-lg);
-  -webkit-backdrop-filter: blur(18px) saturate(145%);
-  backdrop-filter: blur(18px) saturate(145%);
 }
 
 .sidebar-footer {
@@ -1044,29 +1084,29 @@ nav a:hover {
 }
 
 .router-link-active {
-  background: var(--ui-primary-soft) !important;
-  color: var(--ui-primary) !important;
+  background: var(--ui-primary-fill) !important;
+  color: #fff !important;
   font-weight: var(--fw-600);
-  box-shadow: inset 0 0 0 1px rgba(67, 141, 99, 0.13) !important;
+  box-shadow: none !important;
   border-radius: 8px;
   opacity: 1 !important;
 }
 
 .router-link-active .nav-icon {
-  color: var(--ui-primary);
+  color: #fff;
 }
 
 .router-link-exact-active {
-  background: var(--ui-primary-soft) !important;
-  color: var(--ui-primary) !important;
+  background: var(--ui-primary-fill) !important;
+  color: #fff !important;
   font-weight: var(--fw-600);
-  box-shadow: inset 0 0 0 1px rgba(67, 141, 99, 0.13) !important;
+  box-shadow: none !important;
   border-radius: 8px;
   opacity: 1 !important;
 }
 
 .router-link-exact-active .nav-icon {
-  color: var(--ui-primary);
+  color: #fff;
 }
 
 /* Dropdown active item */
@@ -1221,12 +1261,219 @@ nav a:hover {
     box-shadow:
       inset 0 1px 0 var(--glass-highlight),
       var(--ui-shadow-lg);
-    -webkit-backdrop-filter: blur(18px) saturate(145%);
-    backdrop-filter: blur(18px) saturate(145%);
   }
 
   .app-sidebar.is-collapsed .sidebar-footer {
     padding: 8px 11px 10px;
+  }
+}
+
+.sidebar-brand {
+  min-height: 80px;
+  border: 0;
+  padding-inline: 22px;
+}
+.brand-mark {
+  filter: none;
+}
+.sidebar-brand__identity {
+  min-height: 44px;
+  color: inherit;
+  text-decoration: none;
+  border-radius: 6px;
+  touch-action: manipulation;
+}
+.sidebar-brand__identity:hover {
+  color: var(--ui-primary);
+}
+.sidebar-brand__identity:focus-visible {
+  outline: 2px solid var(--ui-primary);
+  outline-offset: 3px;
+}
+.sidebar-group-label {
+  margin: 0;
+  padding: 10px 12px 8px;
+  color: var(--ui-muted);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.5;
+}
+.sidebar-nav-group + .sidebar-nav-group {
+  margin-top: 12px;
+}
+.sidebar-brand,
+.sidebar-section,
+.sidebar-token,
+.sidebar-footer {
+  flex-shrink: 0;
+}
+.sidebar-section {
+  border: 0;
+  padding: 0 16px 10px;
+}
+.sidebar-control {
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  min-height: 58px;
+}
+.sidebar-control:hover {
+  background: var(--ui-surface-solid);
+}
+.sidebar-user {
+  padding-top: 12px;
+  border-top: 1px solid var(--ui-border);
+}
+.sidebar-user .sidebar-control {
+  min-height: 50px;
+}
+.sidebar-nav {
+  min-height: 0;
+  flex: 1 1 auto;
+  padding: 0 12px 16px;
+}
+.sidebar-nav__link {
+  min-height: 38px;
+  padding: 8px 12px;
+  font-size: 13px;
+  margin-bottom: 3px;
+}
+.sidebar-footer {
+  padding: 12px 22px 18px;
+  background: transparent;
+  border-top: 0;
+}
+.sidebar-token {
+  border: 0;
+  padding-top: 0;
+  padding-bottom: 0;
+}
+.farm-avatar-ring {
+  box-shadow: none;
+}
+.admin-avatar {
+  background: var(--ui-surface-soft);
+}
+@media (max-height: 800px) {
+  .sidebar-brand {
+    min-height: 64px;
+  }
+  .sidebar-group-label {
+    padding-top: 10px;
+  }
+  .sidebar-footer {
+    padding-bottom: 10px;
+  }
+}
+@media (min-width: 1024px) {
+  .app-sidebar.is-collapsed .sidebar-user {
+    padding-top: 8px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .app-sidebar {
+    transition: none;
+  }
+}
+
+@media (min-width: 1024px) {
+  .app-sidebar {
+    height: 100%;
+    max-height: 100dvh;
+    align-self: stretch;
+    margin: 0;
+    border: 0;
+    border-right: 1px solid var(--ui-border);
+    border-radius: 0;
+    width: 240px;
+    background: var(--ui-bg-soft);
+  }
+  .sidebar-brand {
+    min-height: 64px;
+    gap: 6px;
+    padding-inline: 14px;
+  }
+  .sidebar-collapse {
+    flex: none;
+  }
+  .sidebar-brand__identity {
+    gap: 8px;
+  }
+  .sidebar-brand__identity > span {
+    font-size: 13px;
+  }
+  .sidebar-group-label {
+    padding-top: 10px;
+  }
+  .sidebar-footer {
+    margin-top: 0;
+  }
+  .app-sidebar.is-collapsed .sidebar-brand {
+    flex-direction: column;
+    padding-block: 12px 4px;
+    gap: 8px;
+  }
+  .app-sidebar.is-collapsed .sidebar-footer__compact {
+    flex-direction: column;
+  }
+}
+@media (max-width: 1023px) {
+  .sidebar-nav__link {
+    min-height: 44px;
+  }
+  .sidebar-nav-group + .sidebar-nav-group {
+    margin-top: 8px;
+  }
+}
+</style>
+
+<style scoped>
+.sidebar-user-menu {
+  top: auto;
+  bottom: calc(100% + 8px);
+  margin-top: 0;
+  max-height: calc(100dvh - 32px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+@media (min-width: 1024px) {
+  .app-sidebar.is-collapsed .sidebar-user-menu {
+    top: auto;
+    bottom: 0;
+    width: min(280px, calc(100vw - 96px));
+  }
+}
+</style>
+
+<style scoped>
+.sidebar-dropdown span.rounded-lg,
+.sidebar-control span.rounded-lg {
+  white-space: nowrap;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sidebar-dropdown .min-w-0 > .flex {
+  flex-wrap: nowrap;
+  min-width: 0;
+}
+.sidebar-user .farm-avatar-ring {
+  padding: 0 !important;
+}
+.admin-avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transform: scale(1.16);
+}
+@media (min-width: 1024px) {
+  .app-sidebar.is-collapsed .sidebar-brand {
+    height: auto;
+    min-height: 104px;
+    padding-block: 20px 12px;
+    gap: 12px;
+    align-items: center;
   }
 }
 </style>

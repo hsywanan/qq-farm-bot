@@ -461,12 +461,19 @@ message GrowthFundTierView {
     repeated GrowthFundConditionView conditions = 2;
     repeated corepb.Item reward = 3;
     int32 state = 4;
+    repeated corepb.Item free_rewards = 5;
+    bool free_claimed = 6;
 }
 
 message ActivityBodyGrowthFund {
     bool unlocked = 1;
     repeated corepb.Item unlock_cost = 2;
     repeated GrowthFundTierView tiers = 3;
+    int64 score = 4;
+    int32 level = 5;
+    int64 conversion_factor = 6;
+    int64 exp_per_diamond = 7;
+    int64 score_item_id = 8;
 }
 
 message UnlockGrowthFundRsp {

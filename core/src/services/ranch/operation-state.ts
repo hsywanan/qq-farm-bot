@@ -15,22 +15,31 @@ interface PendingOperation {
     costs: Array<{ resourceKey: string; amount: string }>;
     createdAt: number;
     message: string;
+    verification?: any;
+}
+
+function operationFile(accountId: string): string {
+    if (!accountId) throw error('RANCH_ACCOUNT_REQUIRED', '牧场操作缺少账号标识');
+    return path.join(getDataDir(), 'ranch-operations', `${createHash('sha256').update(accountId).digest('hex')}.json`);
+}
+
+function readPendingOperations(accountId: string): PendingOperation[] {
+    const file = operationFile(accountId);
+    if (!fs.existsSync(file)) return [];
+    const records = JSON.parse(fs.readFileSync(file, 'utf8'));
+    if (!Array.isArray(records) || records.some(row => !row.id || !row.target || !Array.isArray(row.costs)
+        || row.costs.some((cost: any) => !/^item:\d+$/.test(cost.resourceKey) || !/^\d+$/.test(cost.amount)))) {
+        throw error('RANCH_STATE_INVALID', '牧场待核对记录格式错误，请检查数据文件');
+    }
+    return records;
 }
 
 // 每个账号的结果未知写入保留到人工核对，重启也不自动重发。
 function forCurrentAccount() {
     const accountId = process.env.FARM_ACCOUNT_ID;
     if (!accountId) throw error('RANCH_ACCOUNT_REQUIRED', '牧场操作缺少账号标识');
-    const file = path.join(getDataDir(), 'ranch-operations', `${createHash('sha256').update(accountId).digest('hex')}.json`);
-    function pending(): PendingOperation[] {
-        if (!fs.existsSync(file)) return [];
-        const records = JSON.parse(fs.readFileSync(file, 'utf8'));
-        if (!Array.isArray(records) || records.some(row => !row.id || !row.target || !Array.isArray(row.costs)
-            || row.costs.some((cost: any) => !/^item:\d+$/.test(cost.resourceKey) || !/^\d+$/.test(cost.amount)))) {
-            throw error('RANCH_STATE_INVALID', '牧场待核对记录格式错误，请检查数据文件');
-        }
-        return records;
-    }
+    const file = operationFile(accountId);
+    const pending = () => readPendingOperations(accountId);
     function save(records: PendingOperation[]): void { writeJsonFileAtomic(file, records); }
     function reserved(key: string): string {
         return pending().flatMap(row => row.costs).filter(cost => cost.resourceKey === key)
@@ -51,7 +60,7 @@ function forCurrentAccount() {
             }
         }
         const record: PendingOperation = { id: randomUUID(), target: plan.target, label: plan.label, costs: plan.costs,
-            createdAt: Date.now(), message: '操作结果待核对' };
+            createdAt: Date.now(), message: '操作结果待核对', verification: plan.verification };
         save([...pending(), record]);
         let sent = 0;
         let first: { service: string; method: string } | undefined;
@@ -74,8 +83,14 @@ function forCurrentAccount() {
             throw cause;
         }
     }
+    function reconcile(raw: any): number {
+        const records=pending();
+        const retained=records.filter(row=>!require('./reconciliation').verificationSatisfied(row.verification,raw));
+        if(retained.length!==records.length)save(retained);
+        return records.length-retained.length;
+    }
     // 调用方已持有上游自动操作锁，整个报价与写入共用同一串行任务。
-    return { withLock: <T>(run: () => Promise<T>) => run(), spend, reserved, pending, acknowledge };
+    return { withLock: <T>(run: () => Promise<T>) => run(), spend, reserved, pending, acknowledge, reconcile };
 }
 
-module.exports = { forCurrentAccount };
+module.exports = { forCurrentAccount, readPendingOperations };

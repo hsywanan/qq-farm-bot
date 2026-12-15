@@ -39,7 +39,7 @@ function accountId() {
   return String(currentAccountId.value || '')
 }
 function refreshActivity() {
-  return activityStore.loadDetails(accountId(), 'stellar')
+  return activityStore.loadDetails(accountId())
 }
 function selectShopGoods(goods: ShopGoodsDto) {
   selectedShopGoods.value = goods

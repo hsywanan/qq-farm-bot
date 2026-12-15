@@ -100,9 +100,10 @@ test('patrol reuses its land read and rechecks once for harvest only after succe
         const land = growingLand(1, 120);
         const status = { harvestable: [], needWeed: [], needBug: [], needWater: [], needInteractionCleanup: [],
             dead: [], empty: [], unlockable: [], upgradable: [], growing: [1] };
-        const { runFarmOperation } = load('../dist/services/farm/scheduler', {
-            '../../models/store': { getAutomation: () => ({ fertilizer: 'normal_ripen' }), isAutomationOn: () => false },
-            '../../utils/network': { getUserState: () => ({ gid: 1 }), networkEvents: { emit() {} } },
+        const { runFarmOperation, startFarmCheckLoop } = load('../dist/services/farm/scheduler', {
+            '../../models/store': { getAutomation: () => ({ fertilizer: 'normal_ripen' }), isAutomationOn: key => key === 'farm' },
+            '../../utils/network': { getUserState: () => ({ gid: 1 }), networkEvents: { on() {}, emit() {} } },
+            '../friend/visit-strategy': { inFarmQuietHours: () => false },
             '../../utils/utils': { toNum: Number, log() {}, logWarn() {} },
             '../stats': { recordOperation() {} },
             './api': {
@@ -123,6 +124,7 @@ test('patrol reuses its land read and rechecks once for harvest only after succe
                 },
             },
         });
+        startFarmCheckLoop({ externalScheduler: true });
         assert.equal((await runFarmOperation('all', null, true)).hadWork, successful);
         assert.deepEqual(calls, successful ? ['read', 'ripen', 'read', 'harvest:1'] : ['read', 'ripen']);
     }

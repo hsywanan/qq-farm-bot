@@ -37,13 +37,12 @@ async function save() {
   loading.value = true
   errorMessage.value = ''
   try {
-    // 使用 name 字段存储备注，只发送 id 和 name 两个字段
     const payload = {
       id: props.account.id,
       name: remark,
     }
 
-    const res = await api.post('/api/accounts', payload)
+    const res = await api.post('/api/account/remark', payload)
     if (res.data.ok) {
       emit('saved')
       emit('close')

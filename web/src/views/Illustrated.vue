@@ -2,16 +2,17 @@
 import { NTab } from 'naive-ui/es/tabs'
 import { computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import EncyclopediaPanel from '@/components/EncyclopediaPanel.vue'
 import CollectionsPanel from '@/components/CollectionsPanel.vue'
 import IllustratedPanel from '@/components/IllustratedPanel.vue'
 import MutationCatalogPanel from '@/components/MutationCatalogPanel.vue'
 import PageTabs from '@/components/PageTabs.vue'
 
-type BookTab = 'crop' | 'mutant' | 'collection' | 'catalog'
+type BookTab = 'crop' | 'mutant' | 'collection' | 'catalog' | 'encyclopedia'
 const route = useRoute()
 const router = useRouter()
 const currentTab = computed<BookTab>({
-  get: () => route.query.tab === 'mutant' || route.query.tab === 'collection' || route.query.tab === 'catalog' ? route.query.tab : 'crop',
+  get: () => route.query.tab === 'encyclopedia' ? 'encyclopedia' : route.query.tab === 'mutant' || route.query.tab === 'collection' || route.query.tab === 'catalog' ? route.query.tab : 'crop',
   set: tab => void router.replace({ query: { ...route.query, tab: tab === 'crop' ? undefined : tab } }),
 })
 </script>
@@ -31,8 +32,10 @@ const currentTab = computed<BookTab>({
       <NTab name="catalog">
         <span class="inline-flex items-center gap-2"><span class="i-carbon-catalog" />变异宝典</span>
       </NTab>
+      <NTab name="encyclopedia"><span class="inline-flex items-center gap-2"><span class="i-carbon-building" />装扮与建筑</span></NTab>
     </PageTabs>
-    <CollectionsPanel v-if="currentTab === 'collection'" />
+    <EncyclopediaPanel v-if="currentTab === 'encyclopedia'" />
+    <CollectionsPanel v-else-if="currentTab === 'collection'" />
     <MutationCatalogPanel v-else-if="currentTab === 'catalog'" />
     <IllustratedPanel v-else :book-type="currentTab" />
   </div>

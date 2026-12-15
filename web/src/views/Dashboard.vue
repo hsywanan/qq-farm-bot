@@ -4,14 +4,22 @@ import { useIntervalFn } from '@vueuse/core'
 import { storeToRefs } from 'pinia'
 import { computed, onMounted, ref, watch } from 'vue'
 import api from '@/api'
+import AccountModal from '@/components/AccountModal.vue'
+import OverviewInventory from '@/components/OverviewInventory.vue'
 import LevelForecast from '@/components/LevelForecast.vue'
 import OverviewActivityCards from '@/components/OverviewActivityCards.vue'
 import OverviewCareerPanel from '@/components/OverviewCareerPanel.vue'
 import RunLogPanel from '@/components/RunLogPanel.vue'
-import { getPlatformLabel, useAccountStore } from '@/stores/account'
+import { getAccountLoginLabel, useAccountStore } from '@/stores/account'
 import { useBagStore } from '@/stores/bag'
 import { useStatusStore } from '@/stores/status'
 import { formatFarmBucket } from '@/utils/farm-inventory'
+
+const showAccountModal = ref(false)
+async function handleAccountSaved() {
+  showAccountModal.value = false
+  await accountStore.fetchAccounts()
+}
 
 const statusStore = useStatusStore()
 const accountStore = useAccountStore()
@@ -104,6 +112,19 @@ watch([currentAccountId, isOnline, () => liveStatus.value?.operations?.harvest, 
     }
   }, { immediate: true })
 
+const inventory = computed(() => [
+ { label: '普通化肥', value: formatFarmBucket(fertilizerNormal.value), icon: 'i-carbon-chemistry' },
+ { label: '有机化肥', value: formatFarmBucket(fertilizerOrganic.value), icon: 'i-carbon-soil-moisture' },
+ { label: '普通收藏点', value: formatPlainNumber(collectionNormal.value?.count), icon: 'i-carbon-bookmark' },
+ { label: '典藏收藏点', value: formatPlainNumber(collectionRare.value?.count), icon: 'i-carbon-gem' },
+])
+const assets = computed(() => [
+ { label: '金币', value: formatAssetAmount(status.value?.status?.gold), delta: status.value?.sessionGoldGained || 0 },
+ { label: '点券', value: formatAssetAmount(status.value?.status?.coupon), delta: status.value?.sessionCouponGained || 0 },
+ { label: '金豆豆', value: formatAssetAmount(status.value?.status?.goldBean), delta: 0 },
+ { label: '钻石', value: formatAssetAmount(diamondBalance.value), delta: 0 },
+])
+
 // Next Check Countdown
 const nextFarmCheck = ref('--:--:--')
 const nextFriendCheck = ref('--:--:--')
@@ -121,7 +142,11 @@ function updateCountdowns() {
   }
   else {
     localUptime.value++
-    if (farmQuiet) {
+    const paused = Number(status.value?.automationPausedUntil || 0) > Date.now()
+    if (paused) {
+      nextFarmCheck.value = '已暂停'
+    }
+    else if (farmQuiet) {
       nextFarmCheck.value = '静默中'
     }
     else if (localNextFarmRemainSec > 0) {
@@ -132,7 +157,10 @@ function updateCountdowns() {
       nextFarmCheck.value = '巡查中...'
     }
 
-    if (friendQuiet) {
+    if (paused) {
+      nextFriendCheck.value = '已暂停'
+    }
+    else if (friendQuiet) {
       nextFriendCheck.value = '静默中'
     }
     else if (localNextFriendRemainSec > 0) {
@@ -215,7 +243,7 @@ const patrols = computed(() => [
   { label: '好友巡查', icon: 'i-carbon-collaborate text-blue-500', value: nextFriendCheck.value },
 ])
 
-const platformLabel = computed(() => getPlatformLabel(accountStore.currentAccount?.platform))
+const platformLabel = computed(() => getAccountLoginLabel(accountStore.currentAccount))
 const accountAvatar = computed(() => {
   const account = accountStore.currentAccount
   if (!account)
@@ -329,417 +357,106 @@ useIntervalFn(updateCountdowns, 1000)
 </script>
 
 <template>
-  <div class="page-stack flex flex-col gap-5">
-    <!-- Overview -->
-    <div class="overview-grid">
-      <!-- 账号：身份、在线状态与等级进度 -->
-      <section class="ov-card ov-account">
-        <div class="ov-account__head">
-          <div class="ov-avatar" :class="{ 'is-online': isOnline }">
-            <img v-if="accountAvatar && accountAvatar !== failedAccountAvatar" :key="accountAvatar" :src="accountAvatar" alt="" @error="handleAccountAvatarError">
-            <span v-else class="i-carbon-user-avatar" />
-            <i class="ov-avatar__dot" />
-          </div>
-          <div class="min-w-0 flex-1">
-            <div class="ov-account__name-row">
-              <strong class="ov-account__name" :title="displayName">{{ displayName }}</strong>
-              <span class="ov-level">Lv.{{ status?.status?.level || 0 }}</span>
-            </div>
-            <div class="ov-presence">
-              <span class="ov-presence__state" :class="isOnline ? 'is-online' : 'is-offline'">{{ isOnline ? '在线' : '离线' }}</span>
-              <span v-if="isOnline" class="ov-presence__item"><span class="i-carbon-time" />已运行 {{ formatDuration(localUptime) }}</span>
-              <span v-if="platformLabel" class="ov-presence__item">{{ platformLabel }}</span>
-            </div>
-          </div>
-        </div>
-
-        <div class="ov-exp">
-          <div class="ov-exp__labels">
-            <span>经验</span>
-            <span class="ov-exp__value">
-              {{ formatPlainNumber(status?.levelProgress?.current) }} / {{ status?.levelProgress?.needed ? formatPlainNumber(status.levelProgress.needed) : '?' }}
-              <b>{{ Math.floor(getExpPercent(status?.levelProgress)) }}%</b>
-            </span>
-          </div>
-          <div class="ov-exp__track">
-            <div class="ov-exp__bar" :style="{ width: `${getExpPercent(status?.levelProgress)}%` }" />
-          </div>
-        </div>
-
-        <div class="ov-account__foot">
-          <span>本次经验/时 <b>{{ expRate }}</b></span>
-          <LevelForecast v-if="isOnline" class="ov-forecast" :forecast="status?.levelForecast" />
-        </div>
-      </section>
-
-      <!-- 资产 -->
-      <section class="ov-card">
-        <h3 class="ov-card__title">
-          资产
-        </h3>
-        <div class="ov-tiles">
-          <div class="ov-tile">
-            <span class="ov-tile__label"><span class="i-fas-coins text-yellow-500" />金币</span>
-            <strong class="ov-tile__value">{{ formatAssetAmount(status?.status?.gold) }}</strong>
-            <small v-if="(status?.sessionGoldGained || 0) !== 0" class="ov-tile__delta" :class="(status?.sessionGoldGained || 0) > 0 ? 'is-up' : 'is-down'">
-              本次 {{ (status?.sessionGoldGained || 0) > 0 ? '+' : '' }}{{ formatPlainNumber(status?.sessionGoldGained) }}
-            </small>
-          </div>
-          <div class="ov-tile">
-            <span class="ov-tile__label"><span class="i-fas-ticket-alt text-emerald-500" />点券</span>
-            <strong class="ov-tile__value">{{ formatAssetAmount(status?.status?.coupon) }}</strong>
-            <small v-if="(status?.sessionCouponGained || 0) !== 0" class="ov-tile__delta" :class="(status?.sessionCouponGained || 0) > 0 ? 'is-up' : 'is-down'">
-              本次 {{ (status?.sessionCouponGained || 0) > 0 ? '+' : '' }}{{ formatPlainNumber(status?.sessionCouponGained) }}
-            </small>
-          </div>
-          <div class="ov-tile">
-            <span class="ov-tile__label"><span class="i-fas-seedling text-amber-500" />金豆豆</span>
-            <strong class="ov-tile__value">{{ formatAssetAmount(status?.status?.goldBean) }}</strong>
-          </div>
-          <div class="ov-tile">
-            <span class="ov-tile__label"><span class="i-fas-gem text-cyan-500" />钻石</span>
-            <strong class="ov-tile__value">{{ formatAssetAmount(diamondBalance) }}</strong>
-          </div>
-        </div>
-      </section>
-
-      <!-- 库存：化肥容器与收藏点 -->
-      <section class="ov-card">
-        <h3 class="ov-card__title">
-          库存
-        </h3>
-        <div class="ov-tiles">
-          <div class="ov-tile">
-            <span class="ov-tile__label"><span class="i-fas-flask text-emerald-500" />普通化肥</span>
-            <strong class="ov-tile__value">{{ formatFarmBucket(fertilizerNormal) }}</strong>
-          </div>
-          <div class="ov-tile">
-            <span class="ov-tile__label"><span class="i-fas-vial text-emerald-500" />有机化肥</span>
-            <strong class="ov-tile__value">{{ formatFarmBucket(fertilizerOrganic) }}</strong>
-          </div>
-          <div class="ov-tile">
-            <span class="ov-tile__label"><span class="i-fas-bookmark text-violet-400" />普通收藏点</span>
-            <strong class="ov-tile__value">{{ formatPlainNumber(collectionNormal?.count) }}</strong>
-          </div>
-          <div class="ov-tile">
-            <span class="ov-tile__label"><span class="i-fas-gem text-violet-400" />典藏收藏点</span>
-            <strong class="ov-tile__value">{{ formatPlainNumber(collectionRare?.count) }}</strong>
-          </div>
-        </div>
-      </section>
+  <div class="farm-overview">
+    <div v-if="!currentAccount" class="onboarding">
+      <span class="onboarding__icon i-carbon-sprout" aria-hidden="true" />
+      <div><h2>从一个农场开始。</h2><p>添加游戏账号，在这里查看生长进度、巡查与每日收获。</p></div>
+      <button class="overview-button" type="button" @click="showAccountModal = true">添加账号</button>
     </div>
 
+    <div class="overview-top">
+      <section class="account-summary" aria-label="账号与资产">
+        <div class="account-summary__main">
+          <div class="account-identity">
+            <div class="account-identity__avatar">
+              <img v-if="accountAvatar && accountAvatar !== failedAccountAvatar" :key="accountAvatar" :src="accountAvatar" alt="" width="76" height="76" @error="handleAccountAvatarError">
+              <span v-else class="i-carbon-user-avatar" aria-hidden="true" />
+            </div>
+            <div class="account-identity__text">
+              <p class="account-identity__status"><i :class="{ online: isOnline }" />{{ isOnline ? '正在打理农场' : currentAccount ? '账号离线' : '尚未添加账号' }}<span v-if="platformLabel">{{ platformLabel }}</span></p>
+              <h2 :title="displayName">{{ currentAccount ? displayName : '你的农场，井井有条。' }}</h2>
+              <p class="account-identity__uptime">{{ isOnline ? `本次已运行 ${formatDuration(localUptime)}` : '上线后同步游戏进度与资产' }}</p>
+            </div>
+          </div>
+          <div class="level-progress" :aria-label="`等级 ${status?.status?.level || 0}，经验进度 ${Math.floor(getExpPercent(status?.levelProgress))}%`">
+            <svg class="level-progress__ring" viewBox="0 0 104 104" aria-hidden="true"><circle cx="52" cy="52" r="45" /><circle class="level-progress__value" cx="52" cy="52" r="45" :stroke-dasharray="`${getExpPercent(status?.levelProgress) * 2.8274} 282.74`" /></svg>
+            <div><span>等级</span><strong>{{ currentAccount ? status?.status?.level || 0 : '—' }}</strong></div>
+          </div>
+        </div>
+        <div class="account-summary__progress">
+          <span>经验 <b>{{ currentAccount ? formatPlainNumber(status?.levelProgress?.current) : '—' }} / {{ status?.levelProgress?.needed ? formatPlainNumber(status.levelProgress.needed) : '—' }}</b></span>
+          <span>本次效率 <b>{{ currentAccount ? expRate : '—' }}</b></span>
+        </div>
+        <LevelForecast v-if="isOnline" class="account-summary__forecast" :forecast="status?.levelForecast" />
+        <div class="asset-ledger">
+          <div v-for="asset in assets" :key="asset.label" class="asset-ledger__item">
+            <span class="asset-ledger__label">{{ asset.label }}</span>
+            <strong>{{ currentAccount ? asset.value : '—' }}</strong>
+            <small v-if="asset.delta" :class="asset.delta > 0 ? 'positive' : 'negative'">本次 {{ asset.delta > 0 ? '+' : '' }}{{ formatPlainNumber(asset.delta) }}</small>
+          </div>
+        </div>
+      </section>
+
+      <OverviewInventory :items="inventory" :available="!!currentAccount" />
+    </div>
+
+    <div class="overview-activity">
+      <OverviewActivityCards :online="isOnline" :patrols="patrols" :operations="todayOperations" />
+    </div>
     <OverviewCareerPanel v-if="career && careerOwner === currentAccountId" :career="career" title="农场生涯" />
 
-    <!-- Main Content Flex -->
-    <div class="flex flex-1 flex-col items-stretch gap-6 md:flex-row">
-      <!-- Logs (Left Column) -->
-      <div class="flex flex-1 flex-col gap-6 md:w-3/4">
-        <!-- Logs -->
-        <div class="flex flex-1 flex-col farm-card rounded-2xl bg-white p-5 shadow-md md:overflow-hidden dark:bg-gray-800">
-          <RunLogPanel default-module="farm" :max-logs="200" list-class="max-h-[50vh] min-h-0 flex-1" />
-        </div>
-      </div>
-
-      <!-- Right Column Stack -->
-      <div class="min-w-0 flex flex-col gap-6 md:w-1/4 md:self-start">
-        <OverviewActivityCards :online="isOnline" :patrols="patrols" :operations="todayOperations" />
-      </div>
-    </div>
+    <section class="overview-log" aria-label="运行日志">
+      <RunLogPanel default-module="farm" :max-logs="200" list-class="max-h-[45vh] min-h-[220px] flex-1" />
+    </section>
+    <AccountModal :show="showAccountModal" @close="showAccountModal = false" @saved="handleAccountSaved" />
   </div>
 </template>
 
 <style scoped>
-.overview-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 16px;
+.farm-overview { display:flex; flex-direction:column; gap:24px; }
+.overview-top { display:grid; grid-template-columns:minmax(0,1.7fr) minmax(260px,1fr); gap:24px; align-items:stretch; }
+.account-summary { min-width:0; background:var(--ui-surface-solid); border-radius:20px; padding:28px 28px 0; border:1px solid var(--ui-border); }
+.account-summary__main { display:flex; align-items:center; justify-content:space-between; gap:20px; }
+.account-identity { display:flex; min-width:0; align-items:center; gap:16px; }
+.account-identity__avatar { display:grid; place-items:center; width:76px; height:76px; flex:none; border-radius:16px; color:var(--ui-muted); background:var(--ui-bg-soft); font-size:32px; overflow:hidden; }
+.account-identity__avatar img { width:100%; height:100%; object-fit:cover; }
+.account-identity__text { min-width:0; }
+.account-identity h2 { font-size:25px; letter-spacing:-.7px; line-height:1.4; font-weight:650; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; margin:7px 0 4px; }
+.account-identity__status { display:flex; gap:7px; align-items:center; flex-wrap:wrap; color:var(--ui-muted); font-size:11px; }
+.account-identity__status i { width:6px; height:6px; border-radius:50%; background:var(--ui-subtle); }
+.account-identity__status i.online { background:#248a3d; }
+.account-identity__status span { padding-left:7px; border-left:1px solid var(--ui-border-strong); }
+.account-identity__uptime { color:var(--ui-muted); font-size:12px; }
+.level-progress { position:relative; flex:none; height:104px; width:104px; }
+.level-progress__ring { width:100%; height:100%; fill:none; stroke:var(--ui-bg-soft); stroke-width:5; transform:rotate(-90deg); }
+.level-progress__ring .level-progress__value { stroke:#248a3d; stroke-linecap:round; }
+.level-progress > div { position:absolute; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center; }
+.level-progress span { font-size:10px; color:var(--ui-muted); }
+.level-progress strong { font-size:30px; line-height:1.2; letter-spacing:-1px; }
+.account-summary__progress { display:flex; flex-wrap:wrap; justify-content:space-between; gap:8px; margin:20px 0; color:var(--ui-muted); font-size:12px; font-variant-numeric:tabular-nums; }
+.account-summary__progress b { color:var(--ui-ink); font-weight:500; margin-left:6px; }
+.account-summary__forecast { margin-top:0 !important; padding-bottom:16px; color:var(--ui-muted); }
+.asset-ledger { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); border-top:1px solid var(--ui-border); padding:20px 0 24px; gap:12px; }
+.asset-ledger__item { display:flex; min-width:0; flex-direction:column; gap:5px; }
+.asset-ledger__label { font-size:11px; color:var(--ui-muted); }
+.asset-ledger__item strong { font-size:24px; font-weight:600; letter-spacing:-.8px; font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
+.asset-ledger__item small { font-size:11px; }
+.positive { color:var(--ui-teal); } .negative { color:var(--ui-danger); }
+.overview-activity { display:grid; grid-template-columns:minmax(260px,1fr) minmax(0,1.7fr); gap:24px; }
+.overview-log { min-width:0; background:var(--ui-surface-solid); border:1px solid var(--ui-border); border-radius:16px; padding:24px; }
+.onboarding { display:flex; align-items:center; gap:18px; padding:24px 28px; border:1px solid var(--ui-border); border-radius:16px; background:var(--ui-surface-solid); }
+.onboarding__icon { width:36px; height:36px; color:var(--ui-teal); flex:none; }
+.onboarding h2 { font-size:20px; font-weight:600; letter-spacing:-.5px; }
+.onboarding p { color:var(--ui-muted); margin-top:6px; font-size:13px; line-height:1.6; }
+.overview-button { flex:none; margin-left:auto; border-radius:8px; padding:10px 16px; background:var(--ui-primary-fill); color:white; font-size:13px; font-weight:500; }
+.overview-button:hover { filter:brightness(1.1); }
+@media (max-width:1099px) { .overview-top { grid-template-columns:minmax(0,1fr); } .account-summary { padding-top:24px; } .overview-activity { grid-template-columns:minmax(240px,1fr) minmax(0,1.3fr); } }
+@media (max-width:639px) {
+  .farm-overview { gap:16px; } .overview-top,.overview-activity { display:flex; flex-direction:column; gap:16px; }
+  .account-summary { padding:20px 18px 0; border-radius:16px; } .account-summary__main { gap:8px; }
+  .account-identity { gap:10px; } .account-identity__avatar { width:60px; height:60px; border-radius:12px; font-size:24px; }
+  .account-identity h2 { font-size:19px; } .account-identity__uptime { font-size:11px; } .level-progress { width:76px; height:76px; }
+  .level-progress strong { font-size:24px; } .asset-ledger { grid-template-columns:repeat(2,minmax(0,1fr)); gap:20px; } .asset-ledger__item strong { font-size:24px; }
+  .overview-log { padding:18px 14px; } .onboarding { padding:20px; flex-wrap:wrap; gap:12px; } .onboarding__icon { display:none; } .overview-button { margin-left:0; width:100%; min-height:44px; }
 }
-
-@media (min-width: 768px) {
-  .overview-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .ov-account {
-    grid-column: 1 / -1;
-  }
-}
-
-@media (min-width: 1280px) {
-  .overview-grid {
-    grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr) minmax(0, 1fr);
-  }
-
-  .ov-account {
-    grid-column: auto;
-  }
-}
-
-.ov-card {
-  display: flex;
-  min-width: 0;
-  flex-direction: column;
-  gap: 14px;
-  padding: 20px;
-  border: 1px solid var(--ui-border);
-  border-radius: var(--ui-radius-card);
-  background: var(--ui-surface);
-  box-shadow:
-    inset 0 1px 0 var(--glass-highlight),
-    var(--ui-shadow-sm);
-}
-
-.ov-card__title {
-  margin: 0;
-  color: var(--ui-muted);
-  font-size: 13px;
-  font-weight: var(--fw-600);
-  line-height: 1.4;
-}
-
-/* 账号 */
-.ov-account__head {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-}
-
-.ov-avatar {
-  position: relative;
-  width: 52px;
-  height: 52px;
-  display: grid;
-  flex: none;
-  place-items: center;
-  border-radius: 16px;
-  color: var(--ui-subtle);
-  background: var(--ui-surface-soft);
-  font-size: 26px;
-}
-
-.ov-avatar img {
-  width: 100%;
-  height: 100%;
-  border-radius: inherit;
-  object-fit: cover;
-}
-
-.ov-avatar__dot {
-  position: absolute;
-  right: -3px;
-  bottom: -3px;
-  width: 14px;
-  height: 14px;
-  border: 3px solid var(--ui-surface-strong);
-  border-radius: 999px;
-  background: var(--ui-subtle);
-}
-
-.ov-avatar.is-online .ov-avatar__dot {
-  background: #3fa765;
-}
-
-.ov-account__name-row {
-  display: flex;
-  min-width: 0;
-  align-items: center;
-  gap: 8px;
-}
-
-.ov-account__name {
-  min-width: 0;
-  overflow: hidden;
-  color: var(--ui-ink);
-  font-size: 18px;
-  font-weight: var(--fw-700);
-  line-height: 1.35;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.ov-level {
-  flex: none;
-  padding: 1px 8px;
-  border-radius: 999px;
-  color: var(--ui-blue);
-  background: var(--ui-blue-soft);
-  font-size: 12px;
-  font-weight: var(--fw-700);
-  line-height: 20px;
-  font-variant-numeric: tabular-nums;
-}
-
-.ov-presence {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px 10px;
-  margin-top: 5px;
-  color: var(--ui-muted);
-  font-size: 12px;
-}
-
-.ov-presence__state {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 1px 9px 1px 7px;
-  border-radius: 999px;
-  font-weight: var(--fw-600);
-  line-height: 20px;
-}
-
-.ov-presence__state::before {
-  width: 6px;
-  height: 6px;
-  border-radius: 999px;
-  background: currentColor;
-  content: '';
-}
-
-.ov-presence__state.is-online {
-  color: var(--ui-primary);
-  background: var(--ui-primary-soft);
-}
-
-.ov-presence__state.is-offline {
-  color: var(--ui-muted);
-  background: var(--ui-surface-soft);
-}
-
-.ov-presence__item {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  font-variant-numeric: tabular-nums;
-}
-
-.ov-exp__labels {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 8px;
-  margin-bottom: 7px;
-  color: var(--ui-muted);
-  font-size: 12px;
-}
-
-.ov-exp__value {
-  font-variant-numeric: tabular-nums;
-}
-
-.ov-exp__value b {
-  margin-left: 6px;
-  color: var(--ui-ink);
-  font-weight: var(--fw-700);
-}
-
-.ov-exp__track {
-  height: 8px;
-  overflow: hidden;
-  border-radius: 999px;
-  background: var(--ui-surface-soft);
-}
-
-.ov-exp__bar {
-  height: 100%;
-  border-radius: inherit;
-  background: linear-gradient(90deg, #5c9fd0, #4b86c5);
-  transition: width 0.5s ease;
-}
-
-.ov-account__foot {
-  display: grid;
-  gap: 4px;
-  margin-top: auto;
-  padding-top: 12px;
-  border-top: 1px dashed var(--ui-border-strong);
-  color: var(--ui-muted);
-  font-size: 12px;
-}
-
-.ov-account__foot b {
-  color: var(--ui-ink);
-  font-weight: var(--fw-600);
-  font-variant-numeric: tabular-nums;
-}
-
-.ov-forecast {
-  margin-top: 0 !important;
-}
-
-/* 资产 / 库存数据格 */
-.ov-tiles {
-  display: grid;
-  flex: 1;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
-}
-
-.ov-tile {
-  display: flex;
-  min-width: 0;
-  flex-direction: column;
-  justify-content: flex-start;
-  gap: 4px;
-  padding: 12px 14px;
-  border-radius: 12px;
-  background: var(--ui-surface-soft);
-}
-
-.ov-tile__label {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  overflow: hidden;
-  color: var(--ui-muted);
-  font-size: 12px;
-  white-space: nowrap;
-}
-
-.ov-tile__label > span {
-  flex: none;
-  font-size: 13px;
-}
-
-.ov-tile__value {
-  overflow: hidden;
-  color: var(--ui-ink);
-  font-size: 20px;
-  font-weight: var(--fw-700);
-  line-height: 1.25;
-  font-variant-numeric: tabular-nums;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.ov-tile__delta {
-  font-size: 11px;
-  font-variant-numeric: tabular-nums;
-}
-
-.ov-tile__delta.is-up {
-  color: var(--ui-primary);
-}
-
-.ov-tile__delta.is-down {
-  color: var(--ui-danger);
-}
-
-@media (max-width: 520px) {
-  .ov-card {
-    padding: 16px;
-  }
-
-  .ov-tile {
-    padding: 10px 12px;
-  }
-
-  .ov-tile__value {
-    font-size: clamp(15px, 4.5vw, 18px);
-  }
-}
-
 </style>

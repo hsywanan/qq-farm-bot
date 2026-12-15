@@ -17,6 +17,7 @@ export type ScanStatus = 'waiting' | 'scanned' | 'authorized' | 'cancelled' | 'e
 export interface WxLoginSession {
     channel?: LoginChannel;
     clientGuid?: string;
+    oauthState?: string;
     cookies: Map<string, string>;
     uuid: string;
     oauthCode?: string;

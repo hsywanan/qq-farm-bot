@@ -4,11 +4,11 @@ import { NButton } from 'naive-ui/es/button'
 import { storeToRefs } from 'pinia'
 import { computed, onUnmounted, ref, watch } from 'vue'
 import api from '@/api'
+import PetJourneyEntry from '@/components/PetJourneyEntry.vue'
 import { activityHasGameplay } from '@/components/activity/gameplays'
 import { MAPLE_MARKET_ICON } from '@/constants/maple-market'
 import { useAccountStore } from '@/stores/account'
 import { normalizeActivityDirectory, useActivityCenterStore } from '@/stores/activity-center'
-import PetMascot from './PetMascot.vue'
 import { useActivityClock } from './useActivityClock'
 
 const props = withDefaults(defineProps<{ space?: 'farm' | 'ranch' }>(), { space: 'farm' })
@@ -20,7 +20,7 @@ const emit = defineEmits<{
 const accountStore = useAccountStore()
 const activityStore = useActivityCenterStore()
 const { currentAccountId } = storeToRefs(accountStore)
-const { activities: farmActivities, season, shop, solarTerms, constellation, qixi, qingMei, charity, weather, loading: farmLoading, error: farmError, loadedAccountId: farmLoadedAccountId, serverClockOffset: farmClockOffset } = storeToRefs(activityStore)
+const { activities: farmActivities, season, shop, solarTerms, constellation, loading: farmLoading, error: farmError, loadedAccountId: farmLoadedAccountId, serverClockOffset: farmClockOffset } = storeToRefs(activityStore)
 const { serverNow: farmNow } = useActivityClock()
 const ranchDirectory = ref<ActivityDirectoryItemDto[]>([])
 const ranchLoading = ref(false)
@@ -35,6 +35,78 @@ const loadedAccountId = computed(() => props.space === 'ranch' ? ranchLoadedAcco
 const serverNow = computed(() => props.space === 'ranch' ? farmNow.value - farmClockOffset.value + ranchClockOffset.value : farmNow.value)
 
 type ActivityStatus = 'active' | 'upcoming' | 'ended'
+
+interface ArchivedActivity {
+  name: string
+  ids: [string, ...string[]]
+  startTime?: number
+  endTime?: number
+  icon?: string
+  space?: 'ranch'
+}
+
+const archivedActivities: ArchivedActivity[] = [
+  {
+    name: '牧歌初启',
+    ids: ['2026111700', '2026111702', '2026111703', '2026111704', '2026111705'],
+    startTime: Date.parse('2026-11-17T10:00:00+08:00'),
+    endTime: Date.parse('2026-11-30T23:59:59+08:00'),
+    icon: '/activity-assets/muge/icon.png',
+    space: 'ranch',
+  },
+  {
+    name: '故友重逢',
+    ids: ['2026111800', '2026111801'],
+    startTime: Date.parse('2026-11-16T10:00:00+08:00'),
+    endTime: Date.parse('2026-11-23T23:59:59+08:00'),
+    icon: '/activity-assets/friend-recall/icon.png',
+  },
+  {
+    name: '奶茶热销中',
+    ids: ['2026110100', '2026110101', '2026110102', '2026110103'],
+    startTime: Date.parse('2026-10-15T10:00:00+08:00'),
+    endTime: Date.parse('2026-11-16T23:59:59+08:00'),
+    icon: '/activity-assets/milk-tea/logo.png',
+  },
+  {
+    name: '快乐不独享',
+    ids: ['2026110104'],
+    icon: '/activity-assets/autumn/happy.png',
+  },
+  {
+    name: '萌宠日记',
+    ids: ['2026090100', '2026090101', '2026090102', '2026090103'],
+    icon: '/activity-assets/archive/pet-diary.png',
+    startTime: 1789005600000,
+    endTime: 1791820799000,
+  },
+  {
+    name: '秋祈良愿',
+    ids: ['2026092400', '2026092401'],
+    startTime: 1790179200000,
+    endTime: 1791388799000,
+    icon: '/activity-assets/autumn/wish.png',
+  },
+  {
+    name: '快乐不独享',
+    ids: ['2026092500', '2026092501'],
+    icon: '/activity-assets/autumn/happy.png',
+  },
+  { name: '公益小红花', ids: ['2026090900', '2026090901'], icon: '/activity-assets/archive/red-flower.png' },
+  {
+    name: '雨落成诗',
+    ids: ['2026070300', '2026070301', '2026070302', '2026070303', '2026070304', '2026070305'],
+    icon: '/activity-assets/archive/weather-bottle.png',
+    startTime: Date.parse('2026-08-26T00:00:00+08:00'),
+    endTime: Date.parse('2026-09-08T23:59:59+08:00'),
+  },
+  { name: '鹊桥寄情', ids: ['2026081800', '2026081801', '2026081802'], icon: '/activity-assets/archive/qixi.png' },
+  { name: '青酿换万金', ids: ['2026081200', '2026081201', '2026081202'], icon: '/activity-assets/archive/liqueur.png' },
+]
+
+function archivedActivity(id: string) {
+  return archivedActivities.find(entry => entry.ids.includes(id))
+}
 
 const dateFormatter = new Intl.DateTimeFormat('zh-CN', {
   year: 'numeric',
@@ -60,7 +132,7 @@ const stellarDetailEntry = computed<ActivityDirectoryItemDto | null>(() => {
   }
 })
 const displayActivities = computed<ActivityDirectoryItemDto[]>(() => {
-  const entries = [...activities.value]
+  const entries = activities.value.filter(activity => !archivedActivity(activity.id))
   const stellar = stellarDetailEntry.value
   if (stellar) {
     const match = entries.findIndex(item => item.activityIds.includes(stellar.id))
@@ -76,59 +148,6 @@ const displayActivities = computed<ActivityDirectoryItemDto[]>(() => {
       && (validActivityTime(item.startTime) !== null || validActivityTime(item.endTime) !== null))) {
       entries.push(stellar)
     }
-  }
-
-  const appendDetailEntry = (entry: ActivityDirectoryItemDto) => {
-    if (props.space === 'farm' && !entries.some(item => item.activityIds.some(id => entry.activityIds.includes(id))))
-      entries.push(entry)
-  }
-  if (qixi.value) {
-    appendDetailEntry({
-      id: qixi.value.groupId || qixi.value.activityId,
-      activityIds: [qixi.value.groupId, qixi.value.bridgeActivityId, qixi.value.giftActivityId].filter(Boolean),
-      name: qixi.value.title,
-      startTime: qixi.value.startTime,
-      endTime: qixi.value.endTime,
-      gameplayKey: 'qixi',
-      gameplayTargets: ['qixi'],
-      detailTarget: 'qixi',
-    })
-  }
-  if (qingMei.value) {
-    appendDetailEntry({
-      id: qingMei.value.activityId,
-      activityIds: [qingMei.value.dailyActivityId, qingMei.value.activityId].filter(Boolean),
-      name: qingMei.value.title,
-      startTime: qingMei.value.startTime,
-      endTime: qingMei.value.endTime,
-      gameplayKey: 'qingmei',
-      gameplayTargets: ['qingmei'],
-      detailTarget: 'qingmei',
-    })
-  }
-  if (charity.value) {
-    appendDetailEntry({
-      id: charity.value.groupId || charity.value.activityId,
-      activityIds: [charity.value.groupId, charity.value.activityId].filter(Boolean),
-      name: charity.value.title,
-      startTime: charity.value.startTime,
-      endTime: charity.value.endTime,
-      gameplayKey: 'charity',
-      gameplayTargets: ['charity'],
-      detailTarget: 'charity',
-    })
-  }
-  if (weather.value) {
-    appendDetailEntry({
-      id: weather.value.groupId || weather.value.activityId,
-      activityIds: [weather.value.groupId, weather.value.catalogActivityId, weather.value.taskActivityId, weather.value.researchActivityId].filter(Boolean),
-      name: weather.value.title,
-      startTime: weather.value.startTime,
-      endTime: weather.value.endTime,
-      gameplayKey: 'weather',
-      gameplayTargets: ['weather'],
-      detailTarget: 'weather',
-    })
   }
 
   const statusRank: Record<ActivityStatus, number> = { active: 0, upcoming: 1, ended: 2 }
@@ -148,7 +167,9 @@ const displayActivities = computed<ActivityDirectoryItemDto[]>(() => {
     return leftStatus === 'active' ? rightStart - leftStart : leftStart - rightStart
   })
 })
-const hasActivities = computed(() => displayActivities.value.length > 0)
+const journeyAvailable = ref(false)
+watch(currentAccountId, () => { journeyAvailable.value = false })
+const hasActivities = computed(() => displayActivities.value.length > 0 || journeyAvailable.value)
 
 function accountId() {
   return String(currentAccountId.value || '')
@@ -239,18 +260,38 @@ interface PastActivityRow { key: string, name: string, activity: ActivityDirecto
 /** 同名同时间的往期条目（同一活动的多个子 ID）合并成一行。顺序沿用目录排序：结束越晚越靠前。 */
 const pastActivities = computed(() => {
   const rows = new Map<string, PastActivityRow>()
+  const archivedRows = archivedActivities
+    .filter(entry => (entry.space ?? 'farm') === props.space)
+    .map((entry) => {
+      const reported = activities.value.filter(activity => entry.ids.includes(activity.id)
+        && activityStatus(activity) === 'ended')
+      const starts = reported.flatMap(activity => validActivityTime(activity.startTime) ?? [])
+      const ends = reported.flatMap(activity => validActivityTime(activity.endTime) ?? [])
+      const activity: ActivityDirectoryItemDto = {
+        id: entry.ids[0],
+        activityIds: entry.ids,
+        name: entry.name,
+        startTime: starts.length ? Math.min(...starts) : entry.startTime ?? null,
+        endTime: ends.length ? Math.max(...ends) : entry.endTime ?? null,
+        gameplayKey: null,
+        gameplayTargets: [],
+        detailTarget: null,
+      }
+      return { key: activity.id, name: activity.name, activity, ids: entry.ids }
+    })
   for (const activity of timedActivities.value) {
     if (activityStatus(activity) !== 'ended')
       continue
-    const name = activityDisplayName(activity)
+    const name = activity.name
     const key = `${name}|${activity.startTime ?? ''}|${activity.endTime ?? ''}`
     const row = rows.get(key)
     if (row)
-      row.ids.push(activity.id)
+      row.ids.push(...activity.activityIds.filter(id => !row.ids.includes(id)))
     else
-      rows.set(key, { key, name, activity, ids: [activity.id] })
+      rows.set(key, { key, name, activity, ids: [...activity.activityIds] })
   }
-  return [...rows.values()]
+  return [...archivedRows, ...rows.values()].sort((left, right) =>
+    (right.activity.endTime ?? 0) - (left.activity.endTime ?? 0))
 })
 const pastGroups = computed(() => {
   const groups: Array<{ key: string, label: string, rows: PastActivityRow[] }> = []
@@ -273,11 +314,15 @@ const pastGroups = computed(() => {
  */
 const editionCounts = computed(() => {
   const periods = new Map<string, Set<string>>()
-  for (const activity of timedActivities.value) {
-    const name = activityDisplayName(activity)
+  for (const { key, name } of pastActivities.value) {
     const set = periods.get(name) || new Set<string>()
-    set.add(`${activity.startTime ?? ''}|${activity.endTime ?? ''}`)
+    set.add(key)
     periods.set(name, set)
+  }
+  for (const activity of currentActivities.value) {
+    const set = periods.get(activity.name) || new Set<string>()
+    set.add(`${activity.startTime ?? ''}|${activity.endTime ?? ''}`)
+    periods.set(activity.name, set)
   }
   return new Map([...periods].map(([name, set]) => [name, set.size]))
 })
@@ -289,6 +334,8 @@ const pickerSummary = computed(() => {
   const upcomingCount = currentActivities.value.length - activeCount
   const undatedCount = standingActivities.value.filter(isUndatedStellar).length
   const parts = [`${activeCount} 个进行中`]
+  if (journeyAvailable.value)
+    parts.push('1 项宠物主题活动')
   if (upcomingCount)
     parts.push(`${upcomingCount} 个未开始`)
   if (standingActivities.value.length > undatedCount)
@@ -299,31 +346,20 @@ const pickerSummary = computed(() => {
     parts.push(`${pastActivities.value.length} 个往期`)
   return parts.join(' · ')
 })
-function activityDisplayName(activity: ActivityDirectoryItemDto) {
-  return activity.gameplayKey === 'pet' ? '萌宠日记' : activity.name
-}
 function activityIconSrc(activity: ActivityDirectoryItemDto) {
-  if (activity.gameplayKey === 'maple')
-    return MAPLE_MARKET_ICON
-  if (activity.gameplayKey === 'muge')
-    return '/activity-assets/muge/icon.png'
-  if (activity.activityIds.some(id => ['2026111800', '2026111801'].includes(id)))
-    return '/activity-assets/friend-recall/icon.png'
-  if (activity.gameplayKey === 'pet')
-    return '/activity-assets/pet-diary/S3Open_dog_1.png'
-  if (activity.gameplayKey === 'milk')
-    return '/activity-assets/milk-tea/logo.png'
-  if (activity.gameplayKey === 'wish' || activity.gameplayKey === 'happy')
-    return `/activity-assets/autumn/${activity.gameplayKey}.png`
-  return ''
+  return activity.gameplayKey === 'maple' ? MAPLE_MARKET_ICON : archivedActivities.find(entry => entry.ids.some(id => [activity.id, ...(activity.activityIds || [])].includes(id)) || entry.name === activity.name)?.icon ?? ''
 }
 const shortDateFormatter = new Intl.DateTimeFormat('zh-CN', { month: '2-digit', day: '2-digit' })
 function formatShortPeriod(activity: ActivityDirectoryItemDto) {
   const startTime = validActivityTime(activity.startTime)
   const endTime = validActivityTime(activity.endTime)
-  const start = startTime === null ? '?' : shortDateFormatter.format(startTime)
-  const end = endTime === null ? '?' : shortDateFormatter.format(endTime)
-  return `${start} – ${end}`
+  if (startTime !== null && endTime !== null)
+    return `${shortDateFormatter.format(startTime)} – ${shortDateFormatter.format(endTime)}`
+  if (endTime !== null)
+    return `${shortDateFormatter.format(endTime)} 结束`
+  if (startTime !== null)
+    return `${shortDateFormatter.format(startTime)} 开始`
+  return '日期未记录'
 }
 function standingDescription(activity: ActivityDirectoryItemDto) {
   if (isUndatedStellar(activity))
@@ -371,6 +407,7 @@ function openActivity(activity: ActivityDirectoryItemDto) {
         刷新
       </NButton>
     </div>
+    <PetJourneyEntry v-if="space === 'farm' && currentAccountId" @available="journeyAvailable = $event" />
     <div v-if="!currentAccountId" class="picker-state">
       <div class="i-carbon-user-avatar" />
       <strong>请先选择账号</strong>
@@ -399,7 +436,7 @@ function openActivity(activity: ActivityDirectoryItemDto) {
     <div v-else class="picker-sections">
       <section class="picker-section" aria-labelledby="current-activities-title">
         <h3 id="current-activities-title" class="picker-section__title">
-          进行中<small>{{ currentActivities.length }}</small>
+          {{ journeyAvailable ? '其他当前活动' : '当前活动' }}<small>{{ currentActivities.length }}</small>
         </h3>
         <div v-if="currentActivities.length" class="picker-list">
           <button
@@ -412,10 +449,10 @@ function openActivity(activity: ActivityDirectoryItemDto) {
             @click="openActivity(activity)"
           >
             <span class="activity-entry__topline">
-              <span class="activity-entry__icon"><PetMascot v-if="activity.gameplayKey === 'pet'" stage="puppy" class="activity-entry__pet" /><img v-else-if="activityIconSrc(activity)" :src="activityIconSrc(activity)" alt="" width="36" height="36" style="object-fit: contain"><span v-else class="i-carbon-calendar" /></span>
+              <span class="activity-entry__icon"><img v-if="activityIconSrc(activity)" :src="activityIconSrc(activity)" alt="" width="36" height="36" style="object-fit: contain"><span v-else class="i-carbon-calendar" /></span>
               <span class="activity-entry__status">{{ activityStatusLabel(activity) }}</span>
             </span>
-            <strong>{{ activityDisplayName(activity) }}</strong>
+            <strong>{{ activity.name }}</strong>
             <span class="activity-entry__period">{{ formatActivityPeriod(activity) }}</span>
             <span class="activity-entry__footer">
               <small>{{ activity.id }}</small>
@@ -426,7 +463,7 @@ function openActivity(activity: ActivityDirectoryItemDto) {
           </button>
         </div>
         <p v-else class="picker-section__empty">
-          当前没有进行中的限时活动
+          {{ journeyAvailable ? '暂无其他进行中的限时活动' : '当前没有进行中的限时活动' }}
         </p>
 
         <!-- 常驻条目不是限时活动：用一条窄提示带挂在进行中下方，按内容宽度排列。 -->
@@ -449,37 +486,37 @@ function openActivity(activity: ActivityDirectoryItemDto) {
           </component>
         </div>
       </section>
-
-      <section v-if="pastActivities.length" class="picker-section" aria-labelledby="past-activities-title">
-        <button
-          id="past-activities-title"
-          type="button"
-          class="picker-section__title picker-section__toggle"
-          :aria-expanded="pastOpen"
-          aria-controls="past-activities-list"
-          @click="pastOpen = !pastOpen"
-        >
-          往期活动<small>{{ pastActivities.length }}</small>
-          <span class="picker-section__chevron i-carbon-chevron-down" :class="{ 'is-open': pastOpen }" aria-hidden="true" />
-        </button>
-        <div v-if="pastOpen" id="past-activities-list" class="past-list">
-          <div v-for="group in pastGroups" :key="group.key" class="past-group">
-            <h4>{{ group.label }}</h4>
-            <ul>
-              <li v-for="row in group.rows" :key="row.key" class="past-row">
-                <span class="past-row__icon"><img v-if="activityIconSrc(row.activity)" :src="activityIconSrc(row.activity)" alt=""><span v-else class="i-carbon-calendar" /></span>
-                <span class="past-row__name">
-                  <strong>{{ row.name }}</strong>
-                  <span v-if="(editionCounts.get(row.name) || 0) > 1" class="past-row__edition" title="目录中同名活动的不同期次数">共 {{ editionCounts.get(row.name) }} 期</span>
-                </span>
-                <span class="past-row__period">{{ formatShortPeriod(row.activity) }}</span>
-                <span class="past-row__ids" :title="row.ids.join('、')">{{ row.ids[0] }}<template v-if="row.ids.length > 1"> 等 {{ row.ids.length }} 个</template></span>
-              </li>
-            </ul>
-          </div>
-        </div>
-      </section>
     </div>
+
+    <section v-if="pastActivities.length" class="picker-section past-section" aria-labelledby="past-activities-title">
+      <button
+        id="past-activities-title"
+        type="button"
+        class="picker-section__title picker-section__toggle"
+        :aria-expanded="pastOpen"
+        aria-controls="past-activities-list"
+        @click="pastOpen = !pastOpen"
+      >
+        往期活动<small>{{ pastActivities.length }}</small>
+        <span class="picker-section__chevron i-carbon-chevron-down" :class="{ 'is-open': pastOpen }" aria-hidden="true" />
+      </button>
+      <div v-if="pastOpen" id="past-activities-list" class="past-list">
+        <div v-for="group in pastGroups" :key="group.key" class="past-group">
+          <h4>{{ group.label }}</h4>
+          <ul>
+            <li v-for="row in group.rows" :key="row.key" class="past-row">
+              <span class="past-row__icon"><img v-if="activityIconSrc(row.activity)" :src="activityIconSrc(row.activity)" alt=""><span v-else class="i-carbon-calendar" /></span>
+              <span class="past-row__name">
+                <strong>{{ row.name }}</strong>
+                <span v-if="(editionCounts.get(row.name) || 0) > 1" class="past-row__edition" title="目录中同名活动的不同期次数">共 {{ editionCounts.get(row.name) }} 期</span>
+              </span>
+              <span class="past-row__period">{{ formatShortPeriod(row.activity) }}</span>
+              <span class="past-row__ids" :title="row.ids.join('、')">{{ row.ids[0] }}<template v-if="row.ids.length > 1"> 等 {{ row.ids.length }} 个</template></span>
+            </li>
+          </ul>
+        </div>
+      </div>
+    </section>
   </section>
 </template>
 
@@ -495,6 +532,10 @@ function openActivity(activity: ActivityDirectoryItemDto) {
   width: 100%;
   flex-direction: column;
   gap: 24px;
+}
+
+.past-section {
+  margin-top: 24px;
 }
 
 .picker-section {
@@ -948,9 +989,5 @@ function openActivity(activity: ActivityDirectoryItemDto) {
   .activity-entry {
     min-height: 164px;
   }
-}
-.activity-entry__icon .activity-entry__pet {
-  width: 26px;
-  height: 26px;
 }
 </style>

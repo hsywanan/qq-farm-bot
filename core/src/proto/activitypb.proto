@@ -134,6 +134,7 @@ message MapleMarketState {
     int64 share_bonus = 6;
     int64 settled_quantity = 8;
     int64 settlement_coins = 9;
+    int64 pending_commission = 11;
 }
 
 message MapleMarketActionRequest {
@@ -144,14 +145,27 @@ message MapleMarketActionRequest {
     }
     int64 activity_id = 1;
     int64 operate_type = 2;
+    message ShopRef {
+        int64 activity_id = 1;
+        int64 gid = 2;
+        string share_key = 3;
+    }
     message ShopQuote {
         int64 shop_gid = 1;
+        ShopRef shop = 2;
     }
     Empty claim_seeds = 191;
     ShopQuote shop_quote = 192;
+    message Sale {
+        int64 shop_gid = 1;
+        int64 count = 2;
+        ShopRef shop = 3;
+    }
+    Sale sale = 193;
     Empty purchase_records = 195;
     Exchange exchange = 196;
     Empty share = 198;
+    Empty claim_commission = 199;
 }
 
 message MapleMarketActionReply {
@@ -180,15 +194,32 @@ message MapleMarketActionReply {
     int64 operate_type = 2;
     message ShopQuote {
         message Quote {
+            int64 base_price = 1;
+            int64 bonus_price = 2;
             int64 remaining_quota = 3;
+            message Shop { int64 gid = 1; string name = 2; }
+            Shop shop = 4;
         }
         Quote quote = 1;
+        bool can_sell = 2;
     }
     SeedReward seed_reward = 191;
     ShopQuote shop_quote = 192;
     PurchaseRecords purchase_records = 195;
     ExchangeReceipt exchange = 196;
     SeedReward share_reward = 198;
+    message SaleReceipt {
+        int64 count = 1;
+        int64 price = 2;
+        int64 total = 3;
+        int64 balance = 5;
+    }
+    SaleReceipt sale = 193;
+    message CommissionReceipt {
+        int64 amount = 1;
+        int64 balance = 4;
+    }
+    CommissionReceipt commission = 199;
 }
 
 message MapleMarketCatalogRequest {

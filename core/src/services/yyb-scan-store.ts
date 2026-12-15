@@ -17,7 +17,7 @@ export function normalizeScanConfig(input: any): ScanConfig {
     return config;
 }
 export class ScanStore {
-    constructor(private directory: string) {}
+    constructor(private directory: string, private keyFile?: string) {}
     defaults(): ScanConfig {
         const { readJsonFile } = require('./json-db');
         return normalizeScanConfig(readJsonFile(path.join(this.directory, 'yyb-scan-defaults.json'), () => ({})));
@@ -29,8 +29,8 @@ export class ScanStore {
     }
     private hash(code: string): string { return crypto.createHash('sha256').update(code).digest('hex'); }
     private key(create = false): Buffer {
-        const filename = path.join(this.directory, 'yyb-scan-authorization.key');
-        if (create && !fs.existsSync(filename)) {
+        const filename = this.keyFile || path.join(this.directory, 'yyb-scan-authorization.key');
+        if (!this.keyFile && create && !fs.existsSync(filename)) {
             fs.mkdirSync(this.directory, { recursive: true });
             fs.writeFileSync(filename, crypto.randomBytes(32), { mode: 0o600, flag: 'wx' });
         }
@@ -82,4 +82,4 @@ export class ScanStore {
     }
 }
 const { getDataDir } = require('../config/runtime-paths');
-export const scanStore = new ScanStore(getDataDir());
+export const scanStore = new ScanStore(getDataDir(), process.env.FARM_WECHAT_KEY_FILE?.trim());

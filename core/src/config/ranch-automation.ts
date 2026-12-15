@@ -8,6 +8,7 @@ export const RANCH_AUTOMATION_DEFAULTS = {
     ranch_harvest: true,
     ranch_produce: true,
     ranch_buy: true,
+    ranch_prefer_giant_cubs: false,
     ranch_activate_shed: true,
     ranch_upgrade: true,
     ranch_sell: true,
@@ -44,10 +45,12 @@ export const RANCH_AUTOMATION_DEFAULTS = {
     ranch_quiet_continue_own: true,
     ranch_stocking_delay_seconds: 0,
     ranch_steal_delay_seconds: 0,
-    ranch_strategy: 'level' as 'level' | 'preferred' | 'bag_priority',
-    ranch_bag_fallback: 'level' as 'level' | 'preferred',
+    ranch_strategy: 'level' as 'level' | 'preferred' | 'rotation' | 'bag_priority',
+    ranch_bag_fallback: 'level' as 'level' | 'preferred' | 'rotation',
     ranch_coop_animal: 0,
     ranch_shed_animal: 0,
+    ranch_coop_rotation: [] as number[],
+    ranch_shed_rotation: [] as number[],
     ranch_coop_cub_priority: [] as number[],
     ranch_shed_cub_priority: [] as number[],
 };
@@ -93,9 +96,16 @@ export function normalizeRanchSetting(key: string, value: unknown): boolean | nu
         return value;
     }
     if (key === 'ranch_strategy' || key === 'ranch_bag_fallback') {
-        const allowed = key === 'ranch_strategy' ? ['level', 'preferred', 'bag_priority'] : ['level', 'preferred'];
+        const allowed = key === 'ranch_strategy' ? ['level', 'preferred', 'rotation', 'bag_priority'] : ['level', 'preferred', 'rotation'];
         if (!allowed.includes(String(value))) throw Object.assign(new Error('请选择有效的养殖策略'), { code: 'INVALID_CONFIG' });
         return String(value);
+    }
+    if (key === 'ranch_coop_rotation' || key === 'ranch_shed_rotation') {
+        const housing = key === 'ranch_coop_rotation' ? '窝' : '棚';
+        if (!Array.isArray(value) || value.some(id => !RANCH_ANIMAL_OPTIONS.some(animal => animal.kind === housing && animal.value === id))) {
+            throw Object.assign(new Error(`${housing}的轮养顺序包含不适用的动物`), { code: 'INVALID_CONFIG' });
+        }
+        return [...new Set<number>(value)];
     }
     if (key === 'ranch_coop_animal' || key === 'ranch_shed_animal') {
         const id = Number(value);

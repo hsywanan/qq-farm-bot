@@ -3,6 +3,7 @@ import type { RanchFriend } from './friend-roster';
 import type { FriendPatrolProgress } from './friends';
 import { getRanchFriendList, refreshRanchFriendStatus } from './friend-roster';
 import { postToMaster } from '../friend/gid-manager';
+import { openStockingRotation, selectRotatingAnimal } from './stocking-rotation';
 export {};
 
 const { RANCH_SWITCH_KEYS, RANCH_MARKET_SWITCH_KEYS, RANCH_MARKET_SWITCH_BY_CURRENCY, RANCH_NEAR_HARVEST_MS, isRanchMarketEnabled, ranchPatrolBounds, ranchQuietMinutesRemaining } = require('../../config/ranch-automation');
@@ -178,11 +179,15 @@ function getPatrolPlan(auto: RanchAutomationConfig, now: number) {
         && !OCCASIONAL_OWN_SWITCHES.has(key) && auto[key as keyof RanchAutomationConfig] === true);
     const ownWork = regularOwnWork || auto.ranch_activate_shed && shedCheckPending
         || auto.ranch_illustrated && pendingBookKinds.size > 0
-        || auto.ranch_task && due(daily.getTaskRoutineState()) || auto.ranch_share && due(daily.getShareRoutineState())
-        || auto.ranch_daily_benefit && due(daily.getBenefitRoutineState())
         || isRanchMarketEnabled(auto) && marketCheckPending;
+    const dailyChecks = [];
+    if (auto.ranch_task) dailyChecks.push(daily.getTaskRoutineState());
+    if (auto.ranch_share) dailyChecks.push(daily.getShareRoutineState());
+    if (auto.ranch_daily_benefit) dailyChecks.push(daily.getBenefitRoutineState());
+    const dailyAt = Math.min(...dailyChecks.map(state => state.doneToday ? daily.getNextDailyResetAt(now) : state.nextCheckAt || 0));
+    const ownAt = Math.min(ownWork ? nextOwnCheckAt : Infinity, dailyAt);
     return {
-        ownAt: ownWork ? Math.max(nextOwnCheckAt, auto.ranch_quiet_continue_own ? 0 : quietEnd) : Infinity,
+        ownAt: Math.max(ownAt, auto.ranch_quiet_continue_own ? 0 : quietEnd),
         friendAt: Math.max(nextFriendCheckAt, quietEnd, friendAvailableAt),
     };
 }
@@ -221,17 +226,21 @@ function getPatrolStatus(deferredUntil = 0) {
     };
 }
 
-function selectAnimal(goods: any[], settings: RanchAutomationConfig, kind: number): any {
+function selectAnimal(goods: any[], settings: RanchAutomationConfig, kind: number, lastRotated?: number): any {
     const strategy = settings.ranch_strategy === 'bag_priority' ? settings.ranch_bag_fallback : settings.ranch_strategy;
     const preferred = kind === 1 ? settings.ranch_coop_animal : settings.ranch_shed_animal;
     const candidates = goods.filter(good => good.available && good.animal?.enable_flag
         && good.animal.husbandry_type === (kind === 1 ? '窝' : '棚') && good.price.id === 1007 && BigInt(good.price.count) > 0n);
     if (strategy === 'preferred') return candidates.find(good => good.animal.id === preferred);
+    if (strategy === 'rotation') {
+        const order = kind === 1 ? settings.ranch_coop_rotation : settings.ranch_shed_rotation;
+        return selectRotatingAnimal(order, lastRotated, candidates, good => good.animal.id);
+    }
     const level = (good: any) => Number(getShopGoodsById(Number(good.id))?.conds?.match(/:(\d+)$/)?.[1] || good.requiredLevel || 0);
     return candidates.sort((a, b) => level(b) - level(a) || b.animal.id - a.animal.id)[0];
 }
 
-async function run(options: { farmDeadline?: () => number; canContinue?: () => boolean } = {}): Promise<void> {
+async function run(options: { accountKey?: string; farmDeadline?: () => number; canContinue?: () => boolean } = {}): Promise<void> {
     const state = getRoutineState();
     const now = Date.now();
     if (state.doneToday || now < state.nextCheckAt) return;
@@ -273,6 +282,15 @@ async function run(options: { farmDeadline?: () => number; canContinue?: () => b
             let stealReadyAt = Infinity;
             let nextActionAt = Infinity;
             if (cycleOwn) {
+                await phase('benefit', async () => {
+                    const canSubmit = () => ownAllowed(getAutomation()) && enabled('ranch_daily_benefit')
+                        && options.canContinue?.() !== false;
+                    if (canSubmit() && due(daily.getBenefitRoutineState())) {
+                        checkpoint();
+                        await daily.claimBenefit(canSubmit);
+                        markStep();
+                    }
+                });
                 checkpoint();
                 let raw = await loadRaw(cells);
                 const available = (id: number) => {
@@ -319,7 +337,7 @@ async function run(options: { farmDeadline?: () => number; canContinue?: () => b
                     const count = money > 0n ? money / BigInt(good.price.count) : 0n;
                     return Number(count < BigInt(wanted) ? count : BigInt(wanted));
                 };
-                async function act(key: string, action: string, input: any = {}, currency?: number, progress?: string, expectedRewardId?: number): Promise<boolean> {
+                async function act(key: string, action: string, input: any = {}, currency?: number, progress?: string, expectedRewardId?: number, onConfirmed?: () => void): Promise<boolean> {
                     const feedStageKey = action === 'feed'
                         ? input.bucketType === 2 ? 'ranch_feed_normal_stage' : 'ranch_feed_organic_stage'
                         : undefined;
@@ -364,6 +382,7 @@ async function run(options: { farmDeadline?: () => number; canContinue?: () => b
                             return false;
                         }
                         cycleChanged = true;
+                        onConfirmed?.();
                         if (canLabel) {
                             logCanFeed(canLabel, `喂养完成，目标 ${quote.count} 只，消耗 ${result.costs[0].count} 秒，桶内剩余 ${result.bucketRemainingSeconds} 秒`, 'ok');
                         } else {
@@ -475,18 +494,20 @@ async function run(options: { farmDeadline?: () => number; canContinue?: () => b
 
                 if (enabled('ranch_buy')) {
                     const bagFirst = auto.ranch_strategy === 'bag_priority';
+                    const rotating = (bagFirst ? auto.ranch_bag_fallback : auto.ranch_strategy) === 'rotation';
                     const pens: any[] = raw.cells.facilities.filter((f: any) => f.state === 1 && f.ranch?.animal_count < f.ranch?.capacity);
                     const vacancies = (id: string) => {
                         const ranch = raw.cells.facilities.find((f: any) => quantity(f.instance_id) === id)?.ranch;
                         return ranch ? Math.max(0, ranch.capacity - ranch.animal_count) : 0;
                     };
-                    async function placeCubs(pen: any, animalId?: number): Promise<boolean> {
+                    async function placeCubs(pen: any, animalId?: number, giantOnly = false, onConfirmed?: () => void): Promise<boolean> {
                         const ranchId = quantity(pen.instance_id);
                         const isCoop = pen.ranch.husbandry_type === 1;
                         const ordered = isCoop ? auto.ranch_coop_cub_priority : auto.ranch_shed_cub_priority;
                         const ranks = new Map(ordered.map((id, index) => [id, index]));
                         const stock = inventory(raw).filter((item: any) => !item.locked && item.animalId && BigInt(item.count) > 0n
-                            && cubMap.get(item.id).husbandry_type === (isCoop ? '窝' : '棚') && (bagFirst || item.animalId === animalId));
+                            && cubMap.get(item.id).husbandry_type === (isCoop ? '窝' : '棚')
+                            && (giantOnly ? cubMap.get(item.id).giantCubItemId > 0 : bagFirst || item.animalId === animalId));
                         stock.sort((a: any, b: any) => (bagFirst ? (ranks.get(a.id) ?? ordered.length) - (ranks.get(b.id) ?? ordered.length) : 0)
                             || b.animalId - a.animalId || a.id - b.id);
                         for (const item of stock) {
@@ -495,7 +516,7 @@ async function run(options: { farmDeadline?: () => number; canContinue?: () => b
                             const usable = available(item.id);
                             const count = Number(room < usable ? room : usable);
                             // 库存和空位重新确认后才能续放；已有未决操作时不转去购买同一栏位。
-                            if (count > 0 && !await act('ranch_buy', 'place', { ranchId, itemId: item.id, count }, undefined, `${usable}:${room}`)) return false;
+                            if (count > 0 && !await act('ranch_buy', 'place', { ranchId, itemId: item.id, count }, undefined, `${usable}:${room}`, undefined, onConfirmed)) return false;
                         }
                         return true;
                     }
@@ -503,17 +524,31 @@ async function run(options: { farmDeadline?: () => number; canContinue?: () => b
                     // 续跑也按最新空位放养。先处理两种设施的背包库存，之后才读取购买备选。
                     const purchasePens = [];
                     for (const pen of pens) {
+                        if (enabled('ranch_prefer_giant_cubs') && !await placeCubs(pen, undefined, true)) continue;
+                        if (vacancies(quantity(pen.instance_id)) === 0) continue;
                         if ((!bagFirst || await placeCubs(pen)) && vacancies(quantity(pen.instance_id)) > 0) purchasePens.push(pen);
                     }
                     if (purchasePens.length) await phase('buy', async () => {
                         checkpoint();
+                        const rotation = rotating ? openStockingRotation(options.accountKey || '') : null;
                         const shop = await catalog(raw, 5);
                         for (const pen of purchasePens) {
-                            const selected = selectAnimal(shop.goods, auto, pen.ranch.husbandry_type);
-                            if (!selected || !bagFirst && !await placeCubs(pen, selected.animal.id)) continue;
+                            const kind = pen.ranch.husbandry_type;
+                            const housing = kind === 1 ? 'coop' : 'shed';
+                            const selected = selectAnimal(shop.goods, auto, kind, rotation?.last(housing));
+                            if (!selected) {
+                                if (rotation) log('牧场', `${kind === 1 ? '窝' : '棚'}没有可补栏的轮养动物`, { module: 'ranch', event: 'ranch_rotation', result: 'skipped' });
+                                continue;
+                            }
+                            const onConfirmed = rotation ? () => {
+                                if (rotation.last(housing) === selected.animal.id) return;
+                                rotation.confirm(housing, selected.animal.id);
+                                log('牧场', `${kind === 1 ? '窝' : '棚'}轮养已补栏：${selected.animal.name}`, { module: 'ranch', event: 'ranch_rotation', result: 'ok' });
+                            } : undefined;
+                            if (!bagFirst && !await placeCubs(pen, selected.animal.id, false, onConfirmed)) continue;
                             const id = quantity(pen.instance_id);
                             const count = affordable(selected, Math.min(vacancies(id), selected.maxCount, selected.remaining ?? Infinity));
-                            if (count > 0) await act('ranch_buy', 'buy', { shopId: 5, goodsId: selected.id, count, autoPlace: true }, 1007, `${id}:${available(1007)}`);
+                            if (count > 0) await act('ranch_buy', 'buy', { shopId: 5, goodsId: selected.id, count, autoPlace: true }, 1007, `${id}:${available(1007)}`, undefined, onConfirmed);
                         }
                     });
                 }
@@ -578,7 +613,6 @@ async function run(options: { farmDeadline?: () => number; canContinue?: () => b
                 if (cycleChanged && !completedPhases.has('tasks')) daily.markTasksChanged();
                 await phase('tasks', async () => { if (ownAllowed(getAutomation()) && enabled('ranch_task') && due(daily.getTaskRoutineState())) { checkpoint(); await daily.claimTasks(); markStep(); } });
                 await phase('share', async () => { if (ownAllowed(getAutomation()) && enabled('ranch_share') && due(daily.getShareRoutineState())) { checkpoint(); await daily.claimShare(); markStep(); } });
-                await phase('benefit', async () => { if (ownAllowed(getAutomation()) && enabled('ranch_daily_benefit') && due(daily.getBenefitRoutineState())) { checkpoint(); await daily.claimBenefit(); markStep(); } });
             }
             // 大名单会跨多个切片，到期的每日奖励在继续巡查前先执行。
             if (cycleOwn && (pendingFriend || friendVisits > 0)) await claimDailyRewards();

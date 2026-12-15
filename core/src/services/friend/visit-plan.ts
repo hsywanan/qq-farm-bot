@@ -23,7 +23,9 @@ interface FriendVisitPlanInput {
     myGid: number;
     blacklist: Set<number> | null;
     stealEnabled: boolean;
+    stealAllowed?: (gid: number) => boolean;
     helpEnabled: boolean;
+    protectDogOnly?: boolean;
     badEnabled: boolean;
     /** 经验没满，或本次显式忽略经验上限：此时对所有好友都可以帮。 */
     helpAllowedForAll: boolean;
@@ -100,9 +102,11 @@ function buildFriendVisitPlan(input: FriendVisitPlanInput): FriendVisitPlan {
         const insectNum: number = plant ? toInt(plant.insect_num) : 0;
         const helpNum: number = dryNum + weedNum + insectNum;
 
-        const wantSteal: boolean = !!input.stealEnabled && stealNum > 0;
+        const wantSteal: boolean = !!input.stealEnabled && stealNum > 0 && (input.stealAllowed?.(gid) ?? true);
         let wantHelp: boolean = !!input.helpEnabled && helpNum > 0;
-        if (wantHelp && !input.helpAllowedForAll) {
+        if (wantHelp && input.protectDogOnly) {
+            wantHelp = getDogState(gid) === 'protect';
+        } else if (wantHelp && !input.helpAllowedForAll) {
             // 经验已满：只有「护主犬无视经验上限」开着、且当天缓存已确认是护主犬时才值得进农场。
             const dogState: string = String(getDogState(gid) || 'unknown');
             const bypass: boolean = !!input.protectDogBypassEnabled && dogState === 'protect';

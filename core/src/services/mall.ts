@@ -6,6 +6,7 @@ const { Buffer } = require('node:buffer');
 
 const { sendMsgAsync, getUserState } = require('../utils/network');
 const { types } = require('../utils/proto');
+const { recordAccountReceipt } = require('./account-ledger');
 const { toNum, log, sleep, getSystemDateKey } = require('../utils/utils');
 
 const ORGANIC_FERTILIZER_MALL_GOODS_ID: number = 1002;
@@ -43,6 +44,7 @@ async function purchaseMallGoods(goodsId: number, count: number = 1): Promise<an
     const { body: replyBody } = await sendMsgAsync('gamepb.mallpb.MallService', 'Purchase', body);
     const reply = types.PurchaseResponse.decode(replyBody);
     if (reply.success !== true) throw new Error('商城未确认购买成功，请刷新核对');
+    if (String(reply.goods_id) === String(goodsId)) recordAccountReceipt('商城购买', reply.reward_items);
     return reply;
 }
 

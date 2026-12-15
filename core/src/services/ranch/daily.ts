@@ -10,7 +10,9 @@ const { isUnlocked } = require('./transport');
 const { prepareAction, operate } = require('./actions');
 const dailyShare = require('./daily-share');
 const dailyBenefit = require('./daily-benefit');
-const { log } = require('../../utils/utils');
+const { postToMaster } = require('../friend/gid-manager');
+const { recordAccountReceipt } = require('../account-ledger');
+const { getServerTimeSec, log } = require('../../utils/utils');
 const { getAutomation } = require('../../models/store');
 const { ranchPatrolBounds } = require('../../config/ranch-automation');
 const gameDate = () => dailyShare.getState().dateKey;
@@ -120,13 +122,25 @@ async function claimTasks(): Promise<void> {
     }
 }
 
-async function claimBenefit(): Promise<void> {
+async function claimBenefit(canSubmit?: () => boolean): Promise<void> {
     benefit = today(benefit);
     const now = Date.now();
     try {
-        const outcome = await dailyBenefit.claim();
-        benefit = { ...benefit, doneToday: true, lastAt: outcome.claimed && !outcome.skipped ? now : 0, nextCheckAt: 0, result: outcome.claimed ? 'ok' : 'none', lastError: '' };
-        if (!outcome.skipped) log('牧场', `每日福利已领取：${rewardText(outcome.rewards)}`, { module: 'ranch', event: 'ranch_daily_benefit', result: 'ok' });
+        const outcome = await dailyBenefit.claim(canSubmit);
+        if (outcome.deferred) return;
+        const previous = benefit.result;
+        const claimed = outcome.claimed === true;
+        const ad = outcome.adBenefit;
+        const done = (claimed && !ad) || (ad?.claimed && (claimed || !outcome.hasGift));
+        const result = claimed ? 'ok' : outcome.hasGift || !ad ? 'none' : '';
+        benefit = { ...benefit, doneToday: !!done, lastAt: now, nextCheckAt: done ? 0 : now + RETRY_MS, result, lastError: '' };
+        if (ad?.available && canSubmit?.() !== false) postToMaster({ type: 'ranch_ad_benefit_notice', dateKey: ad.dateKey });
+        if (claimed && !outcome.skipped) {
+            recordAccountReceipt('牧场 · 每日福利', outcome.rewards);
+            log('牧场', `每日福利已领取：${rewardText(outcome.rewards)}`, { module: 'ranch', event: 'ranch_daily_benefit', result: 'ok' });
+        } else if (result === 'none' && previous !== 'none') {
+            log('牧场', '暂未找到可领取的每日福利，稍后复查', { module: 'ranch', event: 'ranch_daily_benefit', result: 'skipped' });
+        }
     } catch (error: any) {
         const unknown = isUnknown(error);
         benefit = { ...benefit, doneToday: unknown, lastAt: now, nextCheckAt: unknown ? 0 : now + RETRY_MS, result: 'error', lastError: String(error?.message || error) };
@@ -134,9 +148,14 @@ async function claimBenefit(): Promise<void> {
     }
 }
 
+function getNextDailyResetAt(now: number): number {
+    const nextMidnight = Date.parse(gameDate() + 'T00:00:00+08:00') + 86_400_000;
+    return now + Math.max(1000, nextMidnight - getServerTimeSec() * 1000);
+}
+
 function getBenefitRoutineState(): { doneToday: boolean, nextCheckAt: number } {
     benefit = today(benefit);
-    return { doneToday: benefit.doneToday || !isUnlocked() || !!dailyBenefit.getCachedState()?.claimed, nextCheckAt: benefit.nextCheckAt };
+    return { doneToday: benefit.doneToday || !isUnlocked(), nextCheckAt: benefit.nextCheckAt };
 }
 
 /** 供每日例程判断是否到期：分享以游戏端领取标记为准，任务按复查间隔。 */
@@ -156,10 +175,17 @@ function getOverview(taskEnabled: boolean, shareEnabled = true, benefitEnabled =
     tasks = today(tasks);
     benefit = today(benefit);
     const unlocked = isUnlocked();
+    const benefitState = dailyBenefit.getCachedState();
+    const benefitDone = !!benefitState?.claimed || benefit.result === 'ok';
+    const ad = benefitState?.adBenefit;
     return {
         unlocked,
         gifts: [
-            { key: 'mall_free_gifts', label: '每日福利', enabled: benefitEnabled, doneToday: !!dailyBenefit.getCachedState()?.claimed || benefit.doneToday && benefit.result !== 'error', lastAt: benefit.lastAt, result: ['error', 'none'].includes(benefit.result) ? benefit.result : '', lastError: benefit.lastError },
+            { key: 'mall_free_gifts', label: '每日福利', enabled: benefitEnabled, doneToday: benefitDone, lastAt: benefit.lastAt, result: ['error', 'none'].includes(benefit.result) ? benefit.result : '', lastError: benefit.lastError },
+            ...(ad ? [{
+                key: 'ranch_ad_benefit', label: '看广告领福利', enabled: benefitEnabled, doneToday: ad.claimed,
+                lastAt: ad.checkedAt, result: ad.available ? 'ad_required' : ad.claimed ? '' : 'ad_unavailable',
+            }] : []),
             { key: 'task_claim', label: '每日任务', enabled: taskEnabled, lastAt: tasks.lastAt, result: tasks.result === 'error' ? 'error' : '', lastError: tasks.lastError },
             { key: 'daily_share', label: '分享礼包', enabled: shareEnabled, mode: 'auto_claim', doneToday: shareClaimed() || (share.doneToday && !['error', 'locked'].includes(share.result)), lastAt: share.lastAt,
                 result: share.result === 'error' ? 'error' : '', lastError: share.lastError },
@@ -172,4 +198,4 @@ function markTasksChanged(): void {
     if (tasks.result !== 'error') tasks.nextCheckAt = 0;
 }
 
-module.exports = { claimShare, claimTasks, claimBenefit, getBenefitRoutineState, getShareRoutineState, getTaskRoutineState, getOverview, markTasksChanged };
+module.exports = { claimShare, claimTasks, claimBenefit, getBenefitRoutineState, getShareRoutineState, getTaskRoutineState, getOverview, markTasksChanged, getNextDailyResetAt };

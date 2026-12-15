@@ -1,6 +1,7 @@
 /** 活动中心公共 DTO、快照编排与分活动服务聚合。 */
 
 import type Long from 'long';
+import { recordAccountReceipt } from './account-ledger';
 import type { MapleRewardKind } from './activity-center-state';
 import shareRewardInstances from '../activity-data/share-reward-instances.json';
 import pendingContent from '../activity-data/pending-content.json';
@@ -10,9 +11,9 @@ const { sendMsgAsync, GatewayError, getUserState } = require('../utils/network')
 const { types } = require('../utils/proto');
 const { getItemById, getItemImageById, getEffectiveSellInfo, getMutantEffectsByIds } = require('../config/gameConfig');
 const { getServerTimeSec, getSystemDateKey, log } = require('../utils/utils');
-const { getBag, getBagItems } = require('./warehouse');
+const { getBag, getBagItems, isItemLocked } = require('./warehouse');
 const { getActivityWindows, getSellConditionContext } = require('./activity-windows');
-const { buildActivityGameplayBindings, resolveActivityGameplays } = require('./activity-gameplay-registry');
+const { buildActivityGameplayBindings, resolveActivityGameplays, isPetTravelActivity } = require('./activity-gameplay-registry');
 const { reportActivityShare } = require('./share');
 const weatherActivityService = require('./weather-activity');
 const { createStellarActivityService } = require('./activity-center/stellar');
@@ -386,7 +387,7 @@ function buildActivityDirectory(windows: any[], season: any, shop: any, solarTer
     const groups: any[] = [];
     for (const window of windows) {
         const id = String(window?.id || '').trim();
-        if (!id) continue;
+        if (!id || isPetTravelActivity(window)) continue;
         const shareInstance = shareRewardInstances.find(entry => entry.activityId === id);
         const placeholder = pendingContent.activities.find(entry => entry.activityIds.includes(id));
         const name = shareInstance?.title || String(window?.name || '').trim() || placeholder?.name || `活动 ${id}`;
@@ -532,7 +533,8 @@ async function getActivityDirectorySnapshot() {
     const activityWindows = await getActivityWindows();
     return {
         serverTime: getServerTimeSec(),
-        activities: buildActivityDirectory(activityWindows, null, null, null, null, null, null, null),
+        activities: buildActivityDirectory(activityWindows, null, null, null, null, null, null, null)
+            .filter((entry: any) => !isPetTravelActivity(entry)),
     };
 }
 
@@ -545,6 +547,7 @@ const petDiaryService = createPetDiaryService({
 const MAPLE_GROUP_ID = '2026111707';
 const MAPLE_MARKET_ID = '2026111708';
 const MAPLE_MARKET_CATALOG = 97;
+const MAPLE_MUTATIONS = new Set([91, 93, 96, 98, 99]);
 const mapleRewards: Partial<Record<MapleRewardKind, { day: string; count: number }>> = {};
 
 function readMapleReward(kind: MapleRewardKind, day: string): number | null {
@@ -602,6 +605,7 @@ async function getMapleMarketChild() {
 
 async function getMapleMarketOverview() {
     const child = await getMapleMarketChild();
+    const marketOpen = await getActivityWindows().then(mapleMarketWindowOpen).catch(() => null);
     let rules = null;
     try {
         const tips = JSON.parse(bytesToText(child.activity.extra))?.tips;
@@ -620,14 +624,12 @@ async function getMapleMarketOverview() {
     const seedsClaimed = dailyStatus ? dailyStatus.seeds_claimed === true : null;
     const sharedToday = dailyStatus ? dailyStatus.shared === true : null;
     const base = int64Number(market?.initial_price);
-    const initialPrice = base > 0 ? base : null;
+    let initialPrice = base > 0 ? base : null;
     let shareBonus: number | null = sharedToday === false ? 0 : null;
     if (market && Object.hasOwn(market, 'share_bonus')) {
         const value = Number(int64String(market.share_bonus));
         shareBonus = Number.isSafeInteger(value) && value >= 0 ? value : null;
     }
-    const sum = initialPrice === null || shareBonus === null ? null : initialPrice + shareBonus;
-    const currentPrice = sum !== null && Number.isSafeInteger(sum) ? sum : null;
     // The official currency tooltip matches the full GetGroup account state.
     const rawBalance = int64String(market?.activity_coin_balance);
     const balanceKnown = initialPrice !== null || (market && Object.hasOwn(market, 'activity_coin_balance'));
@@ -649,23 +651,39 @@ async function getMapleMarketOverview() {
             const quota = int64String(value.remaining_quota);
             if (/^\d+$/.test(quota)) remainingPurchaseQuota = quota;
         }
+        const quotedBase = int64Number(value?.base_price);
+        const quotedBonus = int64Number(value?.bonus_price);
+        if (quotedBase > 0 && quotedBonus >= 0
+            && (initialPrice === null || initialPrice === quotedBase)) {
+            initialPrice ??= quotedBase;
+            if (Object.hasOwn(value, 'bonus_price')) shareBonus ??= quotedBonus;
+        }
     }
+    const sum = initialPrice === null || shareBonus === null ? null : initialPrice + shareBonus;
+    const currentPrice = sum !== null && Number.isSafeInteger(sum) ? sum : null;
+    const sweetPotatoBalance = market && /^[1-9]\d*$/.test(ownShop)
+        ? await getMaplePotatoBalance().catch(() => null) : null;
     const day = getSystemDateKey();
     const claimedSeedCount = seedsClaimed ? readMapleReward('claim', day) : null;
     const shareSeedCount = sharedToday ? readMapleReward('share', day) : null;
     return {
-        rules, initialPrice, currentPrice, shareBonus, seedsClaimed, sharedToday,
+        rules, initialPrice, currentPrice, shareBonus, seedsClaimed, sharedToday, marketOpen,
         claimedSeedCount, shareSeedCount, coinBalance, settlement, catalog, remainingPurchaseQuota,
+        pendingCommission: market ? int64String(market.pending_commission) : null, sweetPotatoBalance,
     };
 }
 
-async function sendMapleMarketAction(operateType: number, payload: object) {
+async function sendMapleMarketAction(operateType: number, payload: object, timeoutMs?: number, canWrite?: () => boolean) {
+    if (MAPLE_MUTATIONS.has(operateType)) {
+        await assertMapleMarketOpen();
+        if (canWrite && !canWrite()) throw businessError('MAPLE_MARKET_UNAVAILABLE', '运行条件已变更，请先刷新');
+    }
     const request = types.MapleMarketActionRequest.encode({
         activity_id: MAPLE_MARKET_ID,
         operate_type: operateType,
         ...payload,
     }).finish();
-    const { body } = await sendMsgAsync('gamepb.activitypb.ActivityService', 'Operate', request);
+    const { body } = await sendMsgAsync('gamepb.activitypb.ActivityService', 'Operate', request, timeoutMs);
     const reply = types.MapleMarketActionReply.decode(body);
     if (int64String(reply.activity_id) !== MAPLE_MARKET_ID || int64Number(reply.operate_type) !== operateType) {
         throw businessError('MAPLE_MARKET_RECEIPT_UNAVAILABLE', '操作回执未确认，请先刷新');
@@ -703,20 +721,37 @@ function claimMapleMarketSeeds() {
         if (!daily || daily.seeds_claimed) {
             throw businessError('MAPLE_MARKET_SEEDS_UNAVAILABLE', '今日种子已领或领取状态未获取');
         }
-        const day = getSystemDateKey();
-        const reply = await sendMapleMarketAction(91, { claim_seeds: {} });
-        const reward = mapleMarketReward(reply.seed_reward?.grant);
-        recordMapleReward('claim', day, reward);
-        log('任务', '以薯换福领种回执', { module: 'task', event: '以薯换福领种回执', itemId: reward.itemId, count: reward.count });
-        return { reward };
+        return { reward: await sendMapleSeedClaim() };
     });
 }
 
-async function sendMapleShare() {
+async function sendMapleSeedClaim(canWrite?: () => boolean) {
     const day = getSystemDateKey();
-    const reply = await sendMapleMarketAction(98, { share: {} });
-    const reward = mapleMarketReward(reply.share_reward?.grant);
+    const reply = await sendMapleMarketAction(91, { claim_seeds: {} }, undefined, canWrite);
+    const reward = mapleMarketReward(reply.seed_reward?.grant);
+    recordMapleReward('claim', day, reward);
+    recordAccountReceipt('以薯换福领种', [{ id: reward.itemId, count: reward.count }]);
+    log('任务', '以薯换福领种回执', { module: 'task', event: '以薯换福领种回执', itemId: reward.itemId, count: reward.count });
+    return reward;
+}
+
+async function sendMapleShare(canWrite?: () => boolean) {
+    const day = getSystemDateKey();
+    const reply = await sendMapleMarketAction(98, { share: {} }, undefined, canWrite);
+    const grant = reply.share_reward?.grant;
+    const itemId = int64Number(grant?.item_id);
+    const count = int64Number(grant?.count);
+    if (itemId !== 20307 || count <= 0) {
+        const daily = (await getMapleMarketChild()).maple_market?.daily_status;
+        if (day !== getSystemDateKey() || daily?.shared !== true) {
+            throw businessError('MAPLE_MARKET_RECEIPT_UNAVAILABLE', '分享状态未确认，请先刷新');
+        }
+        log('任务', '以薯换福已确认分享，种子数量待确认', { module: 'task', event: '以薯换福分享待核对' });
+        return { reward: null };
+    }
+    const reward = { itemId, count };
     recordMapleReward('share', day, reward);
+    recordAccountReceipt('以薯换福分享', [{ id: reward.itemId, count: reward.count }]);
     log('任务', '以薯换福分享回执', { module: 'task', event: '以薯换福分享回执', itemId: reward.itemId, count: reward.count });
     return { reward };
 }
@@ -725,28 +760,197 @@ function shareMapleMarketQuote() {
     return serializeMutation(async () => {
         const child = await getMapleMarketChild();
         const daily = child.maple_market?.daily_status;
-        if (!daily || !daily.seeds_claimed || daily.shared) {
-            throw businessError('MAPLE_MARKET_SHARE_UNAVAILABLE', '今日已分享，或今日行情尚未领取');
+        if (!daily || daily.shared) {
+            throw businessError('MAPLE_MARKET_SHARE_UNAVAILABLE', '今日已分享，或分享状态未获取');
         }
-        return sendMapleShare();
+        if (daily.seeds_claimed) return sendMapleShare();
+
+        const day = getSystemDateKey();
+        const claimedReward = await sendMapleSeedClaim();
+        const latest = (await getMapleMarketChild()).maple_market?.daily_status;
+        if (day !== getSystemDateKey() || !latest?.seeds_claimed || latest.shared) {
+            throw businessError('MAPLE_MARKET_SHARE_UNAVAILABLE', '已领取种子，请刷新后确认分享状态');
+        }
+        return { ...(await sendMapleShare()), claimedReward };
     });
 }
 
-function runMapleMarketAutoShare(canRun: () => boolean): Promise<boolean> {
+async function getMaplePotatoBalance(fresh = false): Promise<string> {
+    const bag = await getBag({ fresh });
+    if (!bag?.item_bag && !Array.isArray(bag?.items)) throw new Error('未获取蜜薯库存');
+    return getBagItems(bag).reduce((total: bigint, item: any) => {
+        if (int64Number(item.id) !== 1032 || isItemLocked(item)) return total;
+        const count = int64String(item.count);
+        return /^\d+$/.test(count) ? total + BigInt(count) : total;
+    }, 0n).toString();
+}
+
+function mapleFriendShopRef(target: unknown) {
+    const { gid, shareKey } = (target ?? {}) as { gid?: unknown; shareKey?: unknown };
+    if (typeof gid !== 'string' || !/^[1-9]\d{0,18}$/.test(gid) || BigInt(gid) > 9223372036854775807n
+        || typeof shareKey !== 'string' || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(shareKey)) {
+        throw businessError('MAPLE_MARKET_INVALID_SHOP', '请提供好友 GID 和活动分享标识');
+    }
+    return { activity_id: MAPLE_MARKET_ID, gid, share_key: shareKey };
+}
+
+async function fetchMapleTradeQuote(gid: string, shop?: ReturnType<typeof mapleFriendShopRef>, timeoutMs?: number) {
+    const reply = await sendMapleMarketAction(92, { shop_quote: { shop_gid: gid, ...(shop ? { shop } : {}) } }, timeoutMs);
+    const response = reply.shop_quote;
+    const quote = response?.quote;
+    const price = int64Number(quote?.base_price) + int64Number(quote?.bonus_price);
+    if (!quote || int64Number(quote.base_price) <= 0 || !Number.isSafeInteger(price)
+        || (shop && int64String(quote.shop?.gid) !== gid)) {
+        throw businessError('MAPLE_MARKET_OFFER_CHANGED', '游戏未确认该铺子的收购价');
+    }
+    const remaining = Object.hasOwn(quote, 'remaining_quota') ? int64String(quote.remaining_quota) : null;
+    const canSell = response.can_sell !== false || !Object.hasOwn(response, 'can_sell');
+    return { gid, name: plainText(quote.shop?.name || gid), price, remaining, canSell };
+}
+
+function getMapleFriendShopQuotes(input: unknown) {
     return serializeMutation(async () => {
-        if (!canRun()) return false;
-        const now = getServerTimeSec();
+        if (!Array.isArray(input) || input.length < 1 || input.length > 5) {
+            throw businessError('MAPLE_MARKET_INVALID_SHOP', '每次可比较 1 至 5 家好友小铺');
+        }
+        await assertMapleMarketOpen();
+        const shops = [...new Map(input.map(target => {
+            const shop = mapleFriendShopRef(target);
+            return [shop.gid, shop] as const;
+        })).values()];
+        const quotes = [];
+        const unavailable = [];
+        for (const shop of shops) {
+            try {
+                quotes.push(await fetchMapleTradeQuote(shop.gid, shop, 4000));
+            } catch {
+                unavailable.push(shop.gid);
+            }
+        }
+        return { quotes: quotes.sort((a, b) => b.price - a.price), unavailable };
+    });
+}
+
+function mapleMarketWindowOpen(windows: ReadonlyArray<{ id: string; beginTime: number; endTime: number }>): boolean | null {
+    const window = windows.find(entry => entry.id === MAPLE_MARKET_ID) || windows.find(entry => entry.id === MAPLE_GROUP_ID);
+    if (!window || window.beginTime <= 0 || window.endTime <= window.beginTime) return null;
+    const now = getServerTimeSec();
+    return window.beginTime <= now && now < window.endTime;
+}
+
+async function assertMapleMarketOpen() {
+    if (mapleMarketWindowOpen(await getActivityWindows()) !== true) {
+        throw businessError('MAPLE_MARKET_UNAVAILABLE', '以薯换福当前未开放');
+    }
+}
+
+function sellMapleMarketPotatoes(count: unknown, expectedPrice: unknown, target?: unknown) {
+    return serializeMutation(async () => {
+        if (typeof count !== 'number' || !Number.isSafeInteger(count) || count < 1
+            || typeof expectedPrice !== 'number' || !Number.isSafeInteger(expectedPrice) || expectedPrice < 1) {
+            throw businessError('MAPLE_MARKET_INVALID_SALE', '请输入有效的出售数量并确认收购价');
+        }
+        const gid = int64String(getUserState().gid);
+        if (!/^[1-9]\d*$/.test(gid)) throw businessError('MAPLE_MARKET_INVALID_SALE', '无法确认自己的红薯小铺');
+        const shop = target == null ? undefined : mapleFriendShopRef(target);
+        const shopGid = shop?.gid ?? gid;
+        await assertMapleMarketOpen();
+
+        const balance = await getMaplePotatoBalance(true);
+        if (BigInt(count) > BigInt(balance)) {
+            throw businessError('MAPLE_MARKET_INSUFFICIENT_POTATOES', '蜜薯库存不足，请刷新');
+        }
+        const quote = await fetchMapleTradeQuote(shopGid, shop);
+        if (quote.price !== expectedPrice || !quote.canSell
+            || (shop && (quote.remaining == null || BigInt(quote.remaining) < BigInt(count)))) {
+            throw businessError('MAPLE_MARKET_OFFER_CHANGED', '收购价已变动，请刷新后确认');
+        }
+        const { sale } = await sendMapleMarketAction(93, { sale: { shop_gid: shopGid, count, ...(shop ? { shop } : {}) } });
+        const sold = int64String(sale?.count);
+        const total = int64String(sale?.total);
+        if (sold !== String(count) || !/^[1-9]\d*$/.test(total)
+            || BigInt(total) !== BigInt(count) * BigInt(expectedPrice) || int64Number(sale?.price) !== expectedPrice) {
+            throw businessError('MAPLE_MARKET_RECEIPT_UNAVAILABLE', '成交回执与报价不符，请先核对库存与余额');
+        }
+        const coinBalance = Object.hasOwn(sale, 'balance') ? int64String(sale.balance) : null;
+        recordAccountReceipt('以薯换福出售', [{ id: 1033, count: total }], [{ id: 1032, count: sold }]);
+        log('仓库', '以薯换福出售回执', { module: 'warehouse', event: '以薯换福出售回执', count, total, coinBalance });
+        return { sold, total, coinBalance };
+    });
+}
+
+async function sendMapleCommissionClaim(canWrite?: () => boolean) {
+    const reply = await sendMapleMarketAction(99, { claim_commission: {} }, undefined, canWrite);
+    const amount = int64String(reply.commission?.amount);
+    if (!/^[1-9]\d*$/.test(amount)) {
+        throw businessError('MAPLE_MARKET_RECEIPT_UNAVAILABLE', '未确认提成领取结果，请刷新活动');
+    }
+    const coinBalance = Object.hasOwn(reply.commission, 'balance') ? int64String(reply.commission.balance) : null;
+    recordAccountReceipt('以薯换福领取提成', [{ id: 1033, count: amount }]);
+    log('任务', '以薯换福提成回执', { module: 'task', event: '以薯换福提成回执', amount, coinBalance });
+    return { amount, coinBalance };
+}
+
+function claimMapleMarketCommission() {
+    return serializeMutation(async () => {
+        const market = (await getMapleMarketChild()).maple_market;
+        if (!/^[1-9]\d*$/.test(int64String(market?.pending_commission))) {
+            throw businessError('MAPLE_MARKET_COMMISSION_UNAVAILABLE', '当前没有可领取的收购提成');
+        }
+        return sendMapleCommissionClaim();
+    });
+}
+
+function runMapleMarketAutoShare(
+    canRun: () => boolean,
+    options: { share: boolean; claimSeeds: boolean; claimCommission: boolean } = { share: true, claimSeeds: false, claimCommission: false },
+    report: (reason: string, confirmed?: boolean) => void = () => {},
+): Promise<boolean> {
+    return serializeMutation(async () => {
+        const defer = (reason: string) => {
+            report(reason);
+            return false;
+        };
+        if (!canRun()) return defer('账号状态或自动设置已变更');
         const windows = await getActivityWindows();
-        const open = windows.some((window: { id: string; beginTime: number; endTime: number }) =>
-            (window.id === MAPLE_GROUP_ID || window.id === MAPLE_MARKET_ID)
-            && window.beginTime > 0 && window.beginTime <= now && window.endTime > now);
-        if (!open || !canRun()) return false;
-        const child = await getMapleMarketChild();
-        const daily = child.maple_market?.daily_status;
-        if (daily?.shared) return true;
-        if (!daily?.seeds_claimed || !canRun()) return false;
-        await sendMapleShare();
-        return true;
+        const isOpen = () => mapleMarketWindowOpen(windows) === true;
+        if (!isOpen()) return defer('活动未开放');
+        if (!canRun()) return defer('账号状态或自动设置已变更');
+        const day = getSystemDateKey();
+        let market = (await getMapleMarketChild()).maple_market;
+        const canContinue = () => canRun() && isOpen() && day === getSystemDateKey();
+        if (!canContinue()) return defer('运行条件已变更，等待下一轮核对');
+        if (!market) return defer('游戏未返回小铺状态');
+        if ((options.share || options.claimSeeds) && market.daily_status && !market.daily_status.seeds_claimed) {
+            await sendMapleSeedClaim(canContinue);
+            if (!canContinue()) return defer('领种后运行条件已变更，等待下一轮核对');
+            market = (await getMapleMarketChild()).maple_market;
+        }
+        if (!canContinue()) return defer('运行条件已变更，等待下一轮核对');
+        if (!market) return defer('游戏未返回小铺状态');
+        const daily = market.daily_status;
+        let shared = daily?.shared === true;
+        if (options.share && daily?.seeds_claimed && !shared) {
+            await sendMapleShare(canContinue);
+            shared = true;
+        }
+        if (options.claimCommission && canContinue()) {
+            if (/^[1-9]\d*$/.test(int64String(market.pending_commission))) {
+                await sendMapleCommissionClaim(canContinue);
+                report('收购分红已领取', true);
+            } else {
+                report('暂无待领分红');
+            }
+        }
+        if (options.share && !shared) return defer('等待游戏确认今日领种状态');
+        if (!options.share && options.claimSeeds && daily?.seeds_claimed !== true) {
+            return defer('等待游戏确认今日领种状态');
+        }
+        if (options.share || options.claimSeeds) {
+            report(options.share ? '今日分享已确认' : '今日种子已领取', true);
+            return true;
+        }
+        return false;
     });
 }
 
@@ -771,6 +975,9 @@ function exchangeMapleMarketGoods(index: unknown, expectedPrice: unknown, expect
         const reward = mapleMarketReward(exchange?.grant);
         const rawBalance = Object.hasOwn(exchange, 'coin_balance') ? int64String(exchange.coin_balance) : null;
         const coinBalance = rawBalance != null && /^\d+$/.test(rawBalance) ? rawBalance : null;
+        const cost = BigInt(item.price) * BigInt(count);
+        const confirmedCost = coinBalance !== null && BigInt(catalog.coinBalance) - BigInt(coinBalance) === cost;
+        recordAccountReceipt('以薯换福兑换', [{ id: reward.itemId, count: reward.count }], confirmedCost ? [{ id: 1033, count: cost }] : []);
         log('仓库', '以薯换福兑换回执', {
             module: 'warehouse', event: '以薯换福兑换回执', goodsIndex: item.index, itemId: reward.itemId, count: reward.count, coinBalance,
         });
@@ -784,7 +991,14 @@ function serializeMutation<T>(operation: () => Promise<T>): Promise<T> {
     return result;
 }
 
+
+const travelService = require('./activity-center/travel').createTravelService({
+    types, sendMsgAsync, getBag, getBagItems, getServerTimeSec, getActivityWindows,
+    int64String, int64Number, itemDto, businessError, serializeMutation,
+});
+
 module.exports = {
+    ...travelService,
     getPetDiary: petDiaryService.getPetDiary,
     operatePetDiary: petDiaryService.operatePetDiary,
     getPetDiaryRecords: petDiaryService.getPetDiaryRecords,
@@ -796,6 +1010,9 @@ module.exports = {
     getMapleMarketOverview,
     getMapleMarketPurchaseRecords,
     claimMapleMarketSeeds,
+    claimMapleMarketCommission,
+    sellMapleMarketPotatoes,
+    getMapleFriendShopQuotes,
     shareMapleMarketQuote,
     runMapleMarketAutoShare,
     exchangeMapleMarketGoods,

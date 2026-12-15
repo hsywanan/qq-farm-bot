@@ -2,20 +2,22 @@
 <html lang="zh-CN">
 <head>
     <meta charset="UTF-8" />
-    <link rel="icon" type="image/svg+xml" href="/icon.svg?v=farmhouse-1" />
+    <link id="app-favicon" rel="icon" type="image/png" href="/favicon.png?v=radish-20261212" />
+    <link rel="apple-touch-icon" href="/icon.png?v=radish-20261212" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <title>qq农场助手</title>
+    <title>经典农场助手</title>
     <script>
       // 首屏前应用主题，避免先白后黑的闪烁；与 stores/app.ts 使用同一个 theme_mode。
       (function () {
         try {
-          var raw = localStorage.getItem('theme_mode') || 'system'
+          var raw = localStorage.getItem('theme_mode') || 'light'
           var mode = raw.replace(/"/g, '')
           var dark = mode === 'dark' || (mode === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches)
           if (dark) document.documentElement.classList.add('dark')
           document.documentElement.style.colorScheme = dark ? 'dark' : 'light'
+          document.getElementById('app-favicon').href = dark ? '/favicon-dark.png?v=radish-20261212' : '/favicon.png?v=radish-20261212'
         } catch (e) {}
       })()
     </script>

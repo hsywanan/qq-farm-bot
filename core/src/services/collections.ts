@@ -63,9 +63,22 @@ function conditionsMet(value: string | null, owned: Map<string, any>): boolean {
     });
 }
 
-function normalizeCollections(reply: any): any {
+function collectionDetail(reply: any): any {
     const detail = (reply.details || []).find((row: any) => row.category === CATEGORY);
     if (!detail) throw new Error('当前账号未返回蓝晶藏品信息');
+    return detail;
+}
+
+function collectionMilestones(score: number, claimedScore: number): any[] {
+    return rewardConfig.filter((row: any) => Number(row.category) === CATEGORY)
+        .sort((a: any, b: any) => a.score - b.score).map((row: any) => ({
+            level: row.level, score: row.score, claimed: row.score <= claimedScore, reached: row.score <= score,
+            rewards: rewards(row.rewards), buffs: buffs.filter((buff: any) => buff.source_type === '藏品属性' && Number(buff.source_param) === row.level).map(buffDto),
+        }));
+}
+
+function normalizeCollections(reply: any): any {
+    const detail = collectionDetail(reply);
     const owned = new Map<string, any>((detail.collections || []).map((row: any) => [quantity(row.collection_id), row]));
     const display = (reply.display_slots || []).find((row: any) => row.slot_type === DISPLAY_SLOT && row.display?.category === CATEGORY)?.display;
     const score = detail.current_score;
@@ -98,11 +111,7 @@ function normalizeCollections(reply: any): any {
                 description: row.desc || '', requirements: conditionText(row.unlock_condition_ids), mutationRules: mutationRules(row.series_id), items,
                 activatedCount: items.filter((item: any) => item.activated).length, totalCount: items.length };
         });
-    const milestones = rewardConfig.filter((row: any) => Number(row.category) === CATEGORY)
-        .sort((a: any, b: any) => a.score - b.score).map((row: any) => ({
-            level: row.level, score: row.score, claimed: row.score <= claimedScore, reached: row.score <= score,
-            rewards: rewards(row.rewards), buffs: buffs.filter((buff: any) => buff.source_type === '藏品属性' && Number(buff.source_param) === row.level).map(buffDto),
-        }));
+    const milestones = collectionMilestones(score, claimedScore);
     const currentBuffs = new Map<string, any>();
     for (const milestone of milestones.filter((row: any) => row.claimed)) {
         for (const buff of milestone.buffs) currentBuffs.set(buff.name, buff);
@@ -235,17 +244,22 @@ async function upgradeCollection(input: any): Promise<any> {
     });
 }
 
-async function claimCollectionRewards(): Promise<any> {
+async function claimCollectionRewards(canAutoClaim?: () => boolean): Promise<any> {
     return serializeMutation(async () => {
+        if (canAutoClaim && !canAutoClaim()) return { skipped: true };
         const raw = await readCollectionsReply();
-        const snapshot = normalizeCollections(raw);
-        const eligible = snapshot.milestones.filter((row: any) => row.reached && !row.claimed);
-        if (!eligible.length) return { snapshot, skipped: true };
+        const detail = collectionDetail(raw);
+        const eligible = collectionMilestones(detail.current_score, detail.claimed_reward_score).filter(row => row.reached && !row.claimed);
+        if (!eligible.length || (canAutoClaim && !canAutoClaim())) {
+            return canAutoClaim ? { skipped: true } : { snapshot: normalizeCollections(raw), skipped: true };
+        }
         const reply = await sendCollectionMutation('ClaimCollectionReward', { category: CATEGORY });
-        if (reply.current_score < snapshot.score || reply.claimed_reward_score < eligible.at(-1).score || reply.claimed_reward_score > reply.current_score) unconfirmed();
-        const detail = raw.details.find((detail: any) => detail.category === CATEGORY);
+        if (reply.current_score < detail.current_score || reply.claimed_reward_score < eligible.at(-1).score || reply.claimed_reward_score > reply.current_score) unconfirmed();
+        require('./account-ledger').recordAccountReceipt('藏品里程碑领奖', reply.total_rewards || []);
+        const result = { claimedScores: reply.claimed_scores, rewards: (reply.total_rewards || []).map((item: any) => ({ id: Number(item.id), name: getItemById(Number(item.id))?.name || `物品${item.id}`, count: quantity(item.count) })) };
+        if (canAutoClaim) return result;
         Object.assign(detail, { current_score: reply.current_score, claimed_reward_score: reply.claimed_reward_score });
-        return { snapshot: normalizeCollections(raw), claimedScores: reply.claimed_scores, rewards: (reply.total_rewards || []).map((item: any) => ({ id: Number(item.id), name: getItemById(Number(item.id))?.name || `物品${item.id}`, count: quantity(item.count) })) };
+        return { ...result, snapshot: normalizeCollections(raw) };
     });
 }
 

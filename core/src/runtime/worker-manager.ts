@@ -10,6 +10,7 @@ const DEFAULT_API_CALL_TIMEOUT_MS = 10000;
 // 好友现场天气需要逐个 Enter/Leave，单批最多 5 位好友；
 // 好友列表只读缓存或拉一次名单，给的余量少一些。
 const API_CALL_TIMEOUTS_MS: Record<string, number> = {
+    getTravelActivity: 90000, getTravelPass: 60000, placeTravelItem: 60000, purchaseRareShop: 60000, readNextRankingCareers: 60000, getCloseFriendOverview: 60000,
     getPetDiary: 90000,
     operatePetDiary: 180000,
     getPetDiaryRecords: 30000,
@@ -32,14 +33,17 @@ interface WorkerManagerOptions {
     addAccountLog: (action: string, msg: string, accountId?: string, accountName?: string, extra?: any) => void;
     normalizeStatusForPanel: (data: any, accountId: string, accountName: string) => any;
     buildConfigSnapshotForAccount: (accountId: string) => any;
-    getOfflineAutoDeleteMs: () => number;
+    getOfflineAutoDeleteMs: (accountId: string) => number;
     triggerOfflineReminder: (payload: any) => void;
+    notifyRanchAdBenefit?: (accountId: string, workerKey: string, dateKey: string) => void;
     sendConfiguredPush?: (payload: any) => Promise<void> | void;
     addOrUpdateAccount: (acc: any) => any;
     deleteAccount: (id: string) => void;
     onStatusSync?: (accountId: string, status: any, accountName?: string) => void;
     onWorkerLog?: (entry: any, accountId: string, accountName?: string) => void;
+    canStartAccount?: (account: any) => boolean;
     isYybScan?: (accountId: string) => boolean;
+    verifyWxIdentity?: (accountId: string, gid: number) => boolean;
     onDisconnect?: (accountId: string, details: any) => boolean;
     onOnline?: (accountId: string) => void;
     onWorkerExit?: (accountId: string) => void;
@@ -62,11 +66,12 @@ function createWorkerManager(options: WorkerManagerOptions) {
         getOfflineAutoDeleteMs,
         triggerOfflineReminder,
         sendConfiguredPush,
+        notifyRanchAdBenefit,
         addOrUpdateAccount,
         deleteAccount,
         onStatusSync,
         onWorkerLog,
-        isYybScan, onDisconnect, onOnline, onWorkerExit,
+        canStartAccount, isYybScan, verifyWxIdentity, onDisconnect, onOnline, onWorkerExit,
     } = options;
     const managerScheduler = createScheduler('worker_manager');
     const useThreadRuntime = runtimeMode === 'thread' && !(processRef as any).pkg && typeof WorkerThread === 'function';
@@ -119,7 +124,7 @@ function createWorkerManager(options: WorkerManagerOptions) {
     function startWorker(account: any, sessionId?: string): boolean {
         if (shuttingDown) return false;
         if (!account || !account.id) return false;
-        if (workers[account.id]) return false;
+        if (workers[account.id] || canStartAccount?.(account) === false) return false;
 
         log('系统', `正在启动账号: ${account.name}`, { accountId: String(account.id), accountName: account.name });
 
@@ -246,11 +251,9 @@ function createWorkerManager(options: WorkerManagerOptions) {
     }
 
     async function stopAccountWorker(account: any) {
-        if (!managed) { stopWorker(account.id); return; }
         const worker = workers[account.id];
-        const key = worker?.accountKey || accountSessionKey(account);
         if (worker) await endWorker(worker, 'stop');
-        await stopHostedAccount(String(account.id), key);
+        if (managed) await stopHostedAccount(String(account.id), worker?.accountKey || accountSessionKey(account));
     }
 
     async function detachAllWorkers() {
@@ -309,6 +312,20 @@ function createWorkerManager(options: WorkerManagerOptions) {
         const worker = workers[accountId];
         if (!worker || worker.process !== sourceProcess) return;
 
+        if (msg.type === 'wx_identity') {
+            let accepted = false;
+            try {
+                accepted = !worker.stopping && Number.isSafeInteger(msg.gid) && msg.gid > 0
+                    && (verifyWxIdentity?.(accountId, msg.gid) ?? true);
+            } catch {
+                log('错误', '微信账号身份保存失败', { accountId, accountName: worker.name });
+            }
+            worker.wxIdentity = accepted ? 'accepted' : 'rejected';
+            if (!accepted) worker.terminalHandled = true;
+            worker.process.send({ type: 'wx_identity_result', accepted });
+            return;
+        }
+
         if (msg.type === 'status_sync') {
             worker.status = normalizeStatusForPanel(msg.data, accountId, worker.name);
             if (typeof onStatusSync === 'function') {
@@ -357,7 +374,7 @@ function createWorkerManager(options: WorkerManagerOptions) {
                 const now = Date.now();
                 if (!worker.disconnectedSince) worker.disconnectedSince = now;
                 const offlineMs = now - worker.disconnectedSince;
-                const autoDeleteMs = getOfflineAutoDeleteMs();
+                const autoDeleteMs = getOfflineAutoDeleteMs(accountId);
                 if (!worker.autoDeleteTriggered && offlineMs >= autoDeleteMs) {
                     worker.autoDeleteTriggered = true;
                     const offlineMin = Math.floor(offlineMs / 60000);
@@ -393,9 +410,10 @@ function createWorkerManager(options: WorkerManagerOptions) {
             };
             logEntry._searchText = `${logEntry.msg || ''} ${logEntry.tag || ''} ${JSON.stringify(logEntry.meta || {})}`.toLowerCase();
             worker.logs.push(logEntry);
-            if (worker.logs.length > 1000) worker.logs.shift();
+            const logLimit=require('../models/runtime-preferences').readRuntimePreferences().lowMemory?200:1000;
+            if(worker.logs.length>logLimit)worker.logs.splice(0,worker.logs.length-logLimit);
             globalLogs.push(logEntry);
-            if (globalLogs.length > 1000) globalLogs.shift();
+            if(globalLogs.length>logLimit)globalLogs.splice(0,globalLogs.length-logLimit);
             if (typeof onWorkerLog === 'function') {
                 onWorkerLog(logEntry, accountId, worker.name);
             }
@@ -460,12 +478,9 @@ function createWorkerManager(options: WorkerManagerOptions) {
                 reason,
                 diagnostics: msg.diagnostics || null,
             });
-            triggerOfflineReminder({
-                accountId,
-                accountName: worker.name,
-                reason: `disconnect:${source}:${phase}:${code}`,
-                offlineMs: 0,
-            });
+            if (!recovering) {
+                triggerOfflineReminder({ accountId, accountName: worker.name, reason: `disconnect:${source}:${phase}:${code}`, offlineMs: 0 });
+            }
             addAccountLog(
                 'disconnect_stop',
                 `账号 ${worker.name} 连接已断开，已停止运行并等待 Helper 刷新 Code 或重新扫码`,
@@ -530,6 +545,8 @@ function createWorkerManager(options: WorkerManagerOptions) {
                 accountName: worker.name,
                 friendCount: saved.length,
             });
+        } else if (msg.type === 'ranch_ad_benefit_notice') {
+            if (!worker.stopping && !worker.terminalHandled && typeof msg.dateKey === 'string') notifyRanchAdBenefit?.(accountId, worker.accountKey, msg.dateKey);
         } else if (msg.type === 'push_notify') {
             if (!Array.isArray(msg.candidates) || typeof sendConfiguredPush !== 'function') return;
             Promise.resolve(sendConfiguredPush({
@@ -579,6 +596,15 @@ function createWorkerManager(options: WorkerManagerOptions) {
         stopWorker,
         restartWorker,
         callWorkerApi, startAccountWorker, stopAccountWorker, detachAllWorkers,
+        async waitForWxIdentity(accountId: string): Promise<'accepted' | 'rejected' | 'pending'> {
+            const worker = workers[accountId];
+            for (let step = 0; worker && step < 80; step++) {
+                if (worker.wxIdentity) return worker.wxIdentity;
+                if (workers[accountId] !== worker || worker.terminalHandled) break;
+                await new Promise(resolve => setTimeout(resolve, 250));
+            }
+            return 'pending';
+        },
     };
 }
 

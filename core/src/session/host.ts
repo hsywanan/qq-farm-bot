@@ -188,7 +188,8 @@ async function dispatch(peer: Peer, frame: any) {
     }
     // 管理面板显式停止账号时，工作进程即使已退出也能关闭对应的游戏连接。
     if (op === 'stopAccount') {
-        if (session && session.accountKey === params.accountKey && (!session.owner || session.owner.instanceId === peer.instanceId)) {
+        if (session && session.accountKey === params.accountKey) {
+            if (session.owner && session.owner.instanceId !== peer.instanceId) throw new Error('会话仍由另一个后端持有');
             await session.stop('账号已停止');
         }
         return {};

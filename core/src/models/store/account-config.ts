@@ -113,6 +113,7 @@ function getConfigSnapshot(accountId?: unknown): AccountConfig & { ui: typeof gl
         fertilizerBuyNormalThresholdHours: Math.max(0, Math.min(990, Number(cfg.fertilizerBuyNormalThresholdHours) || 0)),
         fertilizerBuyCheckIntervalMinutes: Math.max(1, Math.min(1440, Number(cfg.fertilizerBuyCheckIntervalMinutes) || 30)),
         emailClaimHour: normalizeEmailClaimHour(cfg.emailClaimHour, sharedState.DEFAULT_ACCOUNT_CONFIG.emailClaimHour),
+        automationPausedUntil: cfg.automationPausedUntil,
         bagSeedPriority: [...(cfg.bagSeedPriority || [])],
         bagSeedMultiLandReservationEnabled: !!cfg.bagSeedMultiLandReservationEnabled,
         bagSeedLandTypes: cloneBagSeedLandTypes(cfg.bagSeedLandTypes),
@@ -143,13 +144,17 @@ function applyConfigSnapshot(snapshot: Record<string, any> | undefined, options:
 
     if (cfg.automation && typeof cfg.automation === 'object') {
         for (const [k, v] of Object.entries(migrateRanchAutomation(cfg.automation))) {
-            if ((next.automation as any)[k] === undefined) continue;
-            if (k === 'fertilizer') {
+            if (!Object.hasOwn(next.automation, k)) continue;
+            if (k === 'daily_report_hour') {
+                (next.automation as any)[k] = Math.min(23, Math.max(0, Math.floor(Number(v) || 0)));
+            } else if (k === 'fertilizer') {
                 next.automation.fertilizer = normalizeFertilizerMode(v, next.automation.fertilizer);
             } else if (k === 'fertilizer_land_types') {
                 (next.automation as any)[k] = normalizeFertilizerLandTypes(v, next.automation.fertilizer_land_types);
             } else if (k.startsWith('ranch_')) {
                 (next.automation as any)[k] = normalizeRanchSetting(k, v);
+            } else if (k.startsWith('pet_')) {
+                (next.automation as any)[k] = sharedState.normalizePetAutomationSetting(k, v);
             } else if (k === 'fertilizer_smart_seconds') {
                 (next.automation as any)[k] = Math.max(30, Math.min(3600, Number(v) || 300));
             } else {
@@ -169,7 +174,7 @@ function applyConfigSnapshot(snapshot: Record<string, any> | undefined, options:
 
     if (cfg.intervals && typeof cfg.intervals === 'object') {
         for (const [type, sec] of Object.entries(cfg.intervals)) {
-            if ((next.intervals as any)[type] === undefined) continue;
+            if (!Object.hasOwn(next.intervals, type)) continue;
             (next.intervals as any)[type] = Math.max(1, Number.parseInt(sec as string, 10) || (next.intervals as any)[type] || 1);
         }
         next.intervals = normalizeIntervals(next.intervals);
@@ -251,6 +256,13 @@ function applyConfigSnapshot(snapshot: Record<string, any> | undefined, options:
 
     if (cfg.emailClaimHour !== undefined) {
         next.emailClaimHour = normalizeEmailClaimHour(cfg.emailClaimHour, next.emailClaimHour);
+    }
+    if (cfg.automationPausedUntil !== undefined) {
+        if (!Number.isSafeInteger(cfg.automationPausedUntil) || cfg.automationPausedUntil < 0
+            || cfg.automationPausedUntil > 8_640_000_000_000_000) {
+            throw Object.assign(new Error('自动任务暂停时间无效'), { code: 'INVALID_CONFIG' });
+        }
+        next.automationPausedUntil = cfg.automationPausedUntil;
     }
 
     if (cfg.bagSeedPriority !== undefined && cfg.bagSeedPriority !== null) {

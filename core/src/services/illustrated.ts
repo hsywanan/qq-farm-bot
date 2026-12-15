@@ -49,18 +49,19 @@ function attributeDto(input: any): any | null {
 }
 
 function itemDto(input: any): any {
-    const seedId = toNum(input && input.fruit_id);
-    const plant = getPlantBySeedId(seedId);
-    const item = getItemById(seedId);
+    const fruitId = toNum(input && input.fruit_id);
+    const plant = getPlantByFruitId(fruitId) || getPlantBySeedId(fruitId);
+    const seedId = toNum(plant && plant.seed_id) || fruitId;
+    const item = getItemById(fruitId);
     const name = String(item && item.name || plant && plant.name || getPlantNameBySeedId(seedId));
     return {
         seedId,
-        fruitId: toNum(input && input.fruit_id),
+        fruitId,
         name,
-        image: getItemImageById(seedId),
+        image: getItemImageById(fruitId) || getItemImageById(seedId),
         rewardCategory: toNum(input && input.rarity),
-        group: getMutantGroup(seedId),
-        sort: getIllustratedSortByParam(seedId),
+        group: getMutantGroup(fruitId),
+        sort: getIllustratedSortByParam(fruitId),
         cropCategory: toNum(input && input.layer),
         unlocked: input && input.unlocked === true,
         progress: Math.max(0, toNum(input && input.progress)),
@@ -158,16 +159,25 @@ function getIllustratedSnapshot(): Promise<any> {
 }
 
 let claimTail: Promise<any> = Promise.resolve();
-function claimIllustratedRewards(type: number) {
+function claimIllustratedRewards(type: number, canAutoClaim?: () => boolean) {
     const request = claimTail.then(async () => {
         if (type !== 1 && type !== 2) throw new Error('图鉴类型无效');
+        if (canAutoClaim && !canAutoClaim()) return null;
         const levels = await getIllustratedLevels(type);
-        if (!(levels.level_list || []).some((v: any) => v.can_claim && !v.claimed)) throw new Error('暂无可领取奖励');
+        const eligible = new Set((levels.level_list || [])
+            .filter((entry: any) => entry.can_claim === true && entry.claimed !== true)
+            .map((entry: any) => toNum(entry.level)));
+        if (canAutoClaim && (!eligible.size || !canAutoClaim())) return null;
+        if (!eligible.size) throw new Error('暂无可领取奖励');
         const body = types.ClaimAllRewardsV2Request.encode({ type }).finish();
         const reply = await sendMsgAsync(SERVICE, 'ClaimAllRewardsV2', body);
         const decoded = types.ClaimAllRewardsV2Reply.decode(reply.body);
-        if (!decoded.claimed_level_ids?.length) throw new Error('领取结果未确认，请刷新图鉴后查看');
+        if (!decoded.claimed_level_ids?.some((id: unknown) => eligible.has(toNum(id)))) {
+            throw new Error('领取结果未确认，请刷新图鉴后查看');
+        }
+        require('./account-ledger').recordAccountReceipt(type === 1 ? '作物图鉴领奖' : '变异图鉴领奖', decoded.total_rewards || []);
         const result = { rewards: (decoded.total_rewards || []).map(rewardDto).filter(Boolean), claimedLevels: decoded.claimed_level_ids };
+        if (canAutoClaim) return result;
         if (pendingSnapshot) await pendingSnapshot.catch(() => {});
         try { return { ...result, snapshot: await getIllustratedSnapshot() }; }
         catch { return { ...result, snapshot: null, refreshRequired: true }; }

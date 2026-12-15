@@ -10,10 +10,10 @@ const requireCore = createRequire(join(core, 'package.json'));
 const pkgManifest = requireCore.resolve('pkg/package.json');
 const pkgMain = resolve(dirname(pkgManifest), require(pkgManifest).bin.pkg);
 const targets = {
-  'node18-win-x64': 'qq-farm-bot.exe',
-  'node18-linux-x64': 'qq-farm-bot-linux-x64',
-  'node18-macos-x64': 'qq-farm-bot-macos-x64',
-  'node18-macos-arm64': 'qq-farm-bot-macos-arm64',
+  'node18-win-x64': 'Farm-Helper.exe',
+  'node18-linux-x64': 'Farm-Helper-linux-x64',
+  'node18-macos-x64': 'Farm-Helper-macos-x64',
+  'node18-macos-arm64': 'Farm-Helper-macos-arm64',
 };
 
 async function packageWindows(target, output) {
@@ -39,8 +39,8 @@ async function packageWindows(target, output) {
     const editorPath = join(temp, 'rcedit.exe');
     const iconPath = resolve(__dirname, '../web/public/icon.ico');
     await writeFile(editorPath, editor);
-    const options = [bundledRuntime, '--set-icon', iconPath, '--set-version-string', 'ProductName', 'QQ农场助手',
-      '--set-version-string', 'FileDescription', 'QQ农场助手', '--set-version-string', 'OriginalFilename', targets[target]];
+    const options = [bundledRuntime, '--set-icon', iconPath, '--set-version-string', 'ProductName', '经典农场助手',
+      '--set-version-string', 'FileDescription', '经典农场助手', '--set-version-string', 'OriginalFilename', targets[target]];
     if (process.platform === 'win32') {
       execFileSync(editorPath, options, { stdio: 'inherit' });
     } else {

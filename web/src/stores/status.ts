@@ -2,7 +2,7 @@ import type { Socket } from 'socket.io-client'
 import { useStorage } from '@vueuse/core'
 import { defineStore } from 'pinia'
 import { io } from 'socket.io-client'
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import api, { getApiErrorMessage } from '@/api'
 import { LOG_CACHE_LIMIT } from '@/constants/log-filters'
 import { useAccountStore } from '@/stores/account'
@@ -34,6 +34,7 @@ interface DailyGift {
 interface DailyGiftsResponse {
   date: string
   timeZone?: string
+  tasks?: any[]
   growth: DailyGift
   gifts: DailyGift[]
   ranch?: { unlocked: boolean, gifts: Array<Partial<DailyGift> & { key: string }> }
@@ -47,6 +48,12 @@ export const useStatusStore = defineStore('status', () => {
   const dailyGiftsLoading = ref(false)
   const dailyGiftsError = ref('')
   let dailyGiftsSequence = 0
+  watch(() => accountStore.currentAccountId, () => {
+    dailyGiftsSequence++
+    dailyGifts.value = null
+    dailyGiftsError.value = ''
+    dailyGiftsLoading.value = false
+  }, { flush: 'sync' })
   const diamondBalance = ref(0)
   const loading = ref(false)
   const error = ref('')
@@ -54,7 +61,7 @@ export const useStatusStore = defineStore('status', () => {
   const realtimeReconnecting = ref(false)
   const realtimeReconnectCount = ref(0)
   const serverWebBuildId = ref('')
-  const mapleShareReceipt = ref<{ accountId: string } | null>(null)
+  const mapleMarketReceipt = ref<{ accountId: string } | null>(null)
   const realtimeLogsEnabled = ref(true)
   const currentRealtimeAccountId = ref('')
   const tokenRef = useStorage('admin_token', '')
@@ -108,8 +115,9 @@ export const useStatusStore = defineStore('status', () => {
 
   function handleRealtimeLog(payload: any) {
     const accountId = String(payload?.accountId || '')
-    if (accountId && accountId === currentRealtimeAccountId.value && payload?.meta?.event === '以薯换福分享回执')
-      mapleShareReceipt.value = { accountId }
+    const event = payload?.meta?.event
+    if (accountId && accountId === currentRealtimeAccountId.value && (event === '以薯换福领种回执' || event === '以薯换福分享回执' || event === '以薯换福提成回执' || event === '以薯换福出售回执'))
+      mapleMarketReceipt.value = { accountId }
 
     if (!realtimeLogsEnabled.value)
       return
@@ -340,7 +348,7 @@ export const useStatusStore = defineStore('status', () => {
       const { data } = await api.get('/api/daily-gifts', {
         headers: { 'x-account-id': accountId },
       })
-      if (sequence !== dailyGiftsSequence)
+      if (sequence !== dailyGiftsSequence || String(accountStore.currentAccountId) !== String(accountId))
         return
       if (data.ok) {
         dailyGifts.value = data.data
@@ -378,7 +386,7 @@ export const useStatusStore = defineStore('status', () => {
     serverWebBuildId,
     currentAccountConnected,
     realtimeLogsEnabled,
-    mapleShareReceipt,
+    mapleMarketReceipt,
     fetchStatus,
     fetchDiamond,
     fetchLogs,

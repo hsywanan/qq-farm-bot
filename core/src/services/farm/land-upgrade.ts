@@ -1,5 +1,5 @@
-import levels from '../../gameConfig/LandLevel.json';
-import upgradeCosts from '../../gameConfig/LandLevelNeed.json';
+const levels: typeof import('../../gameConfig/LandLevel.json') = JSON.parse(require('node:fs').readFileSync(require('../../config/runtime-paths').getResourcePath('gameConfig', 'LandLevel.json'), 'utf8'));
+const upgradeCosts: typeof import('../../gameConfig/LandLevelNeed.json') = JSON.parse(require('node:fs').readFileSync(require('../../config/runtime-paths').getResourcePath('gameConfig', 'LandLevelNeed.json'), 'utf8'));
 
 const { getItemById, getSeedImageBySeedId } = require('../../config/gameConfig');
 const number = (value: any) => Number(value?.toString?.() ?? value) || 0;

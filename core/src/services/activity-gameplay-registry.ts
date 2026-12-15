@@ -1,6 +1,6 @@
 import pendingContent from '../activity-data/pending-content.json';
 
-type ActivityDetailTarget = 'travel' | 'constellation' | 'shop' | 'solar' | 'qixi' | 'qingmei' | 'charity' | 'weather' | 'pet' | 'wish' | 'happy' | 'milk' | 'muge' | 'maple';
+type ActivityDetailTarget = 'travel' | 'constellation' | 'shop' | 'solar' | 'qixi' | 'qingmei' | 'charity' | 'weather' | 'pet' | 'wish' | 'happy' | 'milk' | 'muge' | 'maple' | 'pet-travel';
 
 interface ActivityGameplayContext {
     season?: any;
@@ -135,6 +135,11 @@ const GAMEPLAY_ADAPTERS: readonly ActivityGameplayAdapter[] = [
     },
 ];
 
+function isPetTravelActivity(entry: any): boolean {
+    const ids = [entry?.id, ...(Array.isArray(entry?.activityIds) ? entry.activityIds : [])];
+    return entry?.gameplayKey === 'pet-travel' || ids.some(value => ['2026122500', '2026122501'].includes(String(value)));
+}
+
 function normalizeActivityId(value: unknown): string {
     if (value == null) return '';
     const id = String(value).trim();
@@ -182,6 +187,7 @@ function resolveActivityGameplays(
 }
 
 module.exports = {
+    isPetTravelActivity,
     buildActivityGameplayBindings,
     resolveActivityGameplays,
 };

@@ -11,7 +11,7 @@ import RanchGate from '@/components/ranch/RanchGate.vue'
 import RunLogCard from '@/components/RunLogCard.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import EmptyState from '@/components/ui/EmptyState.vue'
-import { getPlatformLabel, useAccountStore } from '@/stores/account'
+import { getAccountLoginLabel, useAccountStore } from '@/stores/account'
 import { useRanchStore } from '@/stores/ranch'
 import { useStatusStore } from '@/stores/status'
 
@@ -41,7 +41,7 @@ const avatar = computed(() => {
 })
 const failedAvatar = ref('')
 watch(avatar, () => failedAvatar.value = '')
-const platformLabel = computed(() => getPlatformLabel(currentAccount.value?.platform))
+const platformLabel = computed(() => getAccountLoginLabel(currentAccount.value))
 const clock = useNow({ interval: 1000 })
 const statusReceivedAt = ref(Date.now())
 const liveStatus = computed(() => String(status.value?.accountId || '') === String(currentAccountId.value || '') ? status.value : null)
@@ -84,6 +84,7 @@ const stockTiles = computed(() => {
 
 function countdown(remain: number | null | undefined, quiet: boolean | undefined) {
   if (!isOnline.value) return '账号未登录'
+  if (Number(liveStatus.value?.automationPausedUntil || 0) > Date.now()) return '已暂停'
   if (quiet) return '静默中'
   if (remain === null) return '暂无待巡查'
   if (remain === undefined) return '--:--:--'

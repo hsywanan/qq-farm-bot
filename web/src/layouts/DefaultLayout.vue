@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { useResizeObserver } from '@vueuse/core'
+import { useMediaQuery, useResizeObserver } from '@vueuse/core'
 import { storeToRefs } from 'pinia'
 import { computed, nextTick, provide, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import MobileBottomNav from '@/components/MobileBottomNav.vue'
+import NotificationCenter from '@/components/NotificationCenter.vue'
 import PageHeader from '@/components/PageHeader.vue'
 import Sidebar from '@/components/Sidebar.vue'
 import { SPACE_TRANSITION_STYLE, spaceTransition } from '@/components/space-transition'
@@ -11,6 +12,7 @@ import SpaceTransition from '@/components/SpaceTransition.vue'
 import { useAppStore } from '@/stores/app'
 
 const appStore = useAppStore()
+const isDesktop = useMediaQuery('(min-width: 1024px)')
 const route = useRoute()
 const { sidebarOpen, activityDetailOpen } = storeToRefs(appStore)
 // 页头固定在滚动区之外；活动详情自带标题栏，打开时隐藏通用页头。
@@ -49,15 +51,16 @@ useResizeObserver(scrollEl, measureScrollbar)
     :style="SPACE_TRANSITION_STYLE"
     :inert="!!spaceTransition"
   >
-    <div
+    <button
       v-if="sidebarOpen"
-      class="navigation-overlay fixed inset-0 z-40 lg:hidden"
+      type="button" aria-label="关闭导航" class="navigation-overlay fixed inset-0 z-40 lg:hidden"
       @click="appStore.closeSidebar"
     />
 
     <Sidebar />
 
-    <main class="app-main relative h-full min-h-0 min-w-0 flex flex-1 flex-col overflow-hidden">
+    <main :inert="sidebarOpen && !isDesktop" class="app-main relative h-full min-h-0 min-w-0 flex flex-1 flex-col overflow-hidden">
+      <a class="skip-content" href="#workspace-content">跳到页面内容</a>
       <div class="app-content min-h-0 flex flex-1 flex-col overflow-hidden" :class="{ 'is-scrolled': scrolled }">
         <div v-if="showPageHeader" class="page-header-bar">
           <div class="page-header-content">
@@ -67,6 +70,8 @@ useResizeObserver(scrollEl, measureScrollbar)
         </div>
         <div
           ref="scrollEl"
+          id="workspace-content"
+          tabindex="-1"
           class="page-scroll custom-scrollbar flex flex-1 flex-col"
           :class="[
             route.meta.fullBleed ? 'overflow-hidden p-0' : 'overflow-y-auto',
@@ -83,8 +88,9 @@ useResizeObserver(scrollEl, measureScrollbar)
       </div>
     </main>
 
-    <MobileBottomNav v-if="!route.meta.fullBleed" />
+    <MobileBottomNav v-if="!route.meta.fullBleed" :inert="sidebarOpen && !isDesktop" />
     <SpaceTransition />
+    <NotificationCenter />
   </div>
 </template>
 
@@ -109,13 +115,13 @@ useResizeObserver(scrollEl, measureScrollbar)
 
 .navigation-overlay {
   background: rgba(30, 39, 32, 0.32);
-  -webkit-backdrop-filter: blur(3px);
-  backdrop-filter: blur(3px);
+
+
 }
 
 /* 页头和内容共用左右留白，顶栏透出页面原有的渐变背景。 */
 .app-content {
-  --page-pad: clamp(16px, 2.4vw, 34px);
+  --page-pad: clamp(24px, 4vw, 64px);
   --sticky-top: 0px;
 }
 
@@ -124,13 +130,13 @@ useResizeObserver(scrollEl, measureScrollbar)
   z-index: 20;
   flex-shrink: 0;
   margin-right: var(--scrollbar-w, 0px);
-  padding: 16px var(--page-pad) 12px;
-  background: transparent;
+  padding: 28px var(--page-pad) 0;
+  background: var(--ui-bg);
 }
 
 .page-header-content {
   width: 100%;
-  max-width: 1580px;
+  max-width: 1320px;
   margin-inline: auto;
 }
 
@@ -153,8 +159,8 @@ useResizeObserver(scrollEl, measureScrollbar)
 .page-scroll > :deep(*) {
   flex: 0 0 auto;
   width: 100%;
-  max-width: 1580px;
-  margin-block-start: 16px;
+  max-width: 1320px;
+  margin-block-start: 28px;
   margin-inline: auto;
 }
 
@@ -172,11 +178,11 @@ useResizeObserver(scrollEl, measureScrollbar)
 
 @media (max-width: 1023px) {
   .app-content {
-    --page-pad: 12px;
+    --page-pad: 16px;
   }
 
   .page-header-bar {
-    padding-top: 12px;
+    padding-top: 16px;
   }
 
   .page-scroll {
@@ -192,7 +198,7 @@ useResizeObserver(scrollEl, measureScrollbar)
 
 @media (max-width: 480px) {
   .app-content {
-    --page-pad: 8px;
+    --page-pad: 16px;
   }
 }
 </style>

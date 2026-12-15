@@ -1,5 +1,5 @@
 import type { SellConditionContext } from './sell-conditions';
-import shopGoodsConfig from '../gameConfig/Goods.json';
+const shopGoodsConfig: typeof import('../gameConfig/Goods.json') = JSON.parse(require('node:fs').readFileSync(require('./runtime-paths').getResourcePath('gameConfig', 'Goods.json'), 'utf8'));
 
 export {};
 /**

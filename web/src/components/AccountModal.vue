@@ -9,6 +9,7 @@ import BaseButton from '@/components/ui/BaseButton.vue'
 import BaseInput from '@/components/ui/BaseInput.vue'
 import BaseTextarea from '@/components/ui/BaseTextarea.vue'
 import YybScanLogin from '@/components/YybScanLogin.vue'
+import { useUserStore } from '@/stores/user'
 
 const props = defineProps<{
   show: boolean
@@ -16,6 +17,8 @@ const props = defineProps<{
 }>()
 
 const emit = defineEmits(['close', 'saved'])
+const userStore = useUserStore()
+const wechatOnly = computed(() => userStore.userInfo?.role === 'user')
 
 const loading = ref(false)
 const errorMessage = ref('')
@@ -41,7 +44,7 @@ let qqPollKey = ''
 let qqPendingCode = ''
 let qrNameSubmitTimer: ReturnType<typeof setTimeout> | undefined
 
-const wechatQrLoginEnabled = computed(() => loginSettingsLoaded.value && loginSettings.value.wechatQrLogin)
+const wechatQrLoginEnabled = computed(() => loginSettingsLoaded.value && (loginSettings.value.wechatQrLogin || (wechatOnly.value && !!props.editData)))
 const qqQrLoginEnabled = computed(() => loginSettingsLoaded.value && loginSettings.value.qqQrLogin)
 
 // 表单数据
@@ -62,7 +65,8 @@ async function addAccount(data: any, isRelogin = false) {
   loading.value = true
   errorMessage.value = ''
   try {
-    const res = await api.post('/api/accounts', { ...data, name })
+    const id = isRelogin ? props.editData?.id : undefined
+    const res = await api.post('/api/accounts', { ...data, ...(id ? { id } : {}), name })
     if (res.data.ok) {
       emit('saved')
       close()
@@ -133,9 +137,8 @@ async function loadLoginSettings() {
   catch {
     if (requestVersion !== loginSettingsRequestVersion)
       return
-    // Keep the existing login entries available when an older server has no endpoint yet.
     loginSettings.value = {
-      wechatQrLogin: true,
+      wechatQrLogin: !wechatOnly.value,
       qqQrLogin: false,
       napCatEndpoint: '',
       napCatSignature: '',
@@ -387,7 +390,7 @@ watch(() => props.show, (newVal) => {
     void loadLoginSettings()
     if (props.editData) {
       form.name = props.editData.name || ''
-      form.code = props.editData.code || ''
+      form.code = ''
       form.platform = props.editData.platform || 'qq'
     }
     else {
@@ -443,7 +446,7 @@ onBeforeUnmount(() => {
           {{ errorMessage }}
         </div>
 
-        <NTabs v-if="loginSettingsLoaded" v-model:value="activeLoginTab" class="mb-4" type="line">
+        <NTabs v-if="loginSettingsLoaded && !wechatOnly" v-model:value="activeLoginTab" class="mb-4" type="line">
           <NTab name="code">
             输入 Code 登录
           </NTab>
@@ -455,7 +458,7 @@ onBeforeUnmount(() => {
           </NTab>
         </NTabs>
 
-        <div v-if="activeLoginTab === 'code'" class="space-y-4">
+        <div v-if="!wechatOnly && activeLoginTab === 'code'" class="space-y-4">
           <BaseInput
             v-if="!editData"
             v-model="form.name"
@@ -467,7 +470,7 @@ onBeforeUnmount(() => {
           <BaseTextarea
             v-model="form.code"
             label="Code"
-            placeholder="请输入登录 Code"
+            :placeholder="editData ? '请输入新的登录 Code' : '请输入登录 Code'"
             :rows="3"
             class="farm-input"
           />
@@ -493,11 +496,14 @@ onBeforeUnmount(() => {
           </div>
         </div>
         <YybScanLogin
-          v-else-if="show && activeLoginTab === 'wx_qr' && wechatQrLoginEnabled"
+          v-else-if="show && (wechatOnly || activeLoginTab === 'wx_qr') && wechatQrLoginEnabled"
           v-model:remark="form.name"
           :account-id="editData?.id ? String(editData.id) : undefined"
+          :renewal-only="wechatOnly && !!editData"
+          :save-new-defaults="!wechatOnly"
           @close="close"
         />
+        <p v-else-if="wechatOnly && loginSettingsLoaded" class="text-sm">微信扫码添加当前不可用。</p>
         <div v-else-if="activeLoginTab === 'qq_qr'" class="space-y-4" role="tabpanel" aria-label="QQ扫码登录">
           <BaseInput
             v-model="form.name"

@@ -85,8 +85,8 @@ function mountMaplePage(t, overview, post = () => { throw new Error('Unexpected 
 
 test('general settings and configuration have independent tabs and legacy links keep their space', () => {
   const { resolveSettingsTab, legacyConfigurationRoute } = loadSource('../src/router/settings-tabs.ts', {})
-  assert.equal(resolveSettingsTab('general', 'strategy', 'automation'), 'account')
-  assert.equal(resolveSettingsTab('general', 'system', 'account'), 'system')
+  assert.equal(resolveSettingsTab('general', 'strategy', 'automation', true), 'account')
+  assert.equal(resolveSettingsTab('general', 'system', 'account', true), 'system')
   assert.equal(resolveSettingsTab('configuration', 'account', 'system'), 'strategy')
   assert.equal(resolveSettingsTab('configuration', undefined, 'automation'), 'automation')
   assert.equal(legacyConfigurationRoute('Settings', 'strategy'), 'Configuration')
@@ -142,7 +142,7 @@ test('ranch strategy and automation tabs save only their own account settings', 
   assert.deepEqual(requests[1].automation, { ranch_harvest: true })
 })
 
-test('live share receipt refreshes the selected shop even while the log panel is paused', async (t) => {
+test('live claim and share receipts refresh the selected shop even while the log panel is paused', async (t) => {
   const overview = ref({ sharedToday: false, currentPrice: 82 })
   const { state, scope, store, handlers, refreshes } = mountMaplePage(t, overview)
   await nextTick()
@@ -150,22 +150,28 @@ test('live share receipt refreshes the selected shop even while the log panel is
 
   const receipt = { accountId: 'first', meta: { event: '以薯换福分享回执' } }
   handlers.get('log:new')({ ...receipt, accountId: 'second' })
-  handlers.get('log:new')({ ...receipt, meta: { event: '以薯换福领种回执' } })
   await nextTick()
   assert.deepEqual(refreshes, ['first'])
+
+  overview.value = { seedsClaimed: true, sharedToday: false, claimedSeedCount: 28, currentPrice: 82 }
+  handlers.get('log:new')({ ...receipt, meta: { event: '以薯换福领种回执' } })
+  await nextTick()
+  await nextTick()
+  assert.deepEqual(refreshes, ['first', 'first'])
+  assert.equal(state.overview.value.claimedSeedCount, 28)
 
   overview.value = { sharedToday: true, currentPrice: 214, shareBonus: 132, shareSeedCount: 4 }
   handlers.get('log:new')(receipt)
   await nextTick()
   await nextTick()
-  assert.deepEqual(refreshes, ['first', 'first'])
+  assert.deepEqual(refreshes, ['first', 'first', 'first'])
   assert.deepEqual(state.overview.value, overview.value)
   assert.equal(store.logs.length, 0)
 
   scope.stop()
   handlers.get('log:new')(receipt)
   await nextTick()
-  assert.deepEqual(refreshes, ['first', 'first'])
+  assert.deepEqual(refreshes, ['first', 'first', 'first'])
 })
 
 test('inline exchange submits the chosen quantity within the live balance and limit', async (t) => {
@@ -215,11 +221,13 @@ test('a failed shop refresh keeps the last confirmed data and blocks exchange un
 })
 
 test('activity directory sorts events and preserves a verified undated detail entry without reviving old records', () => {
-  const now = Date.UTC(2026, 10, 29, 7)
+  const now = Date.UTC(2026, 11, 2, 7)
   const serverNow = ref(now)
   const entries = [
     { id: 'old', startTime: now - 5000, endTime: now + 1000 },
     { id: '2026030200', startTime: null, endTime: null },
+    { id: '2026110102', startTime: now - 12000, endTime: now + 20000 },
+    { id: '2026111707', startTime: now - 50000, endTime: now + 90000 },
     { id: 'later', startTime: now + 9000, endTime: now + 10000 },
     { id: 'past', startTime: now - 9000, endTime: now - 1000 },
     { id: 'new', startTime: now - 1000, endTime: now + 8000 },
@@ -244,16 +252,53 @@ test('activity directory sorts events and preserves a verified undated detail en
   const scope = effectScope()
   try {
     const state = scope.run(() => page.setup({ space: 'farm' }, { emit() {}, expose() {} }))
-    assert.deepEqual(state.currentActivities.value.map(activity => activity.id), ['new', 'old', 'soon', 'later'])
-    assert.deepEqual(state.pastActivities.value.map(row => row.activity.id), ['past'])
+    assert.deepEqual(state.currentActivities.value.map(activity => activity.id), ['new', 'old', '2026111707', 'soon', 'later'])
+    assert.equal(state.pastActivities.value[0].activity.id, 'past')
+    assert.equal(state.pastActivities.value.filter(row => row.name === '奶茶热销中').length, 1)
+    assert.equal(state.pastActivities.value.find(row => row.name === '奶茶热销中').activity.gameplayKey, null)
+    assert.equal(state.pastActivities.value.find(row => row.name === '奶茶热销中').ids.includes('2026110102'), true)
+    assert.equal(state.pastActivities.value.some(row => row.name === '萌宠日记'), true)
+    assert.equal(state.pastActivities.value.some(row => row.name === '牧歌初启'), false)
+    assert.equal(state.editionCounts.value.get('快乐不独享'), 2)
     assert.deepEqual(state.standingActivities.value.map(activity => activity.id), ['stellar-season'])
-    assert.match(state.pickerSummary.value, /2 个进行中.*2 个未开始.*1 项开放时间待定/)
+    assert.match(state.pickerSummary.value, /3 个进行中.*2 个未开始.*1 项开放时间待定/)
 
     serverNow.value = now + 1000
-    assert.deepEqual(state.currentActivities.value.map(activity => activity.id), ['new', 'soon', 'later'])
-    assert.deepEqual(state.pastActivities.value.map(row => row.activity.id), ['old', 'past'])
+    assert.deepEqual(state.currentActivities.value.map(activity => activity.id), ['new', '2026111707', 'soon', 'later'])
+    assert.deepEqual(state.pastActivities.value.slice(0, 2).map(row => row.activity.id), ['old', 'past'])
+    const ranch = scope.run(() => page.setup({ space: 'ranch' }, { emit() {}, expose() {} }))
+    assert.deepEqual(ranch.pastActivities.value.map(row => row.name), ['牧歌初启'])
   }
   finally {
     scope.stop()
   }
+})
+
+test('a closed red-potato shop keeps confirmed data visible and blocks stale interactions', async (t) => {
+  const overview = ref({
+    marketOpen: false,
+    currentPrice: 114,
+    seedsClaimed: false,
+    sharedToday: false,
+    pendingCommission: '12',
+    sweetPotatoBalance: '3',
+    catalog: { coinBalance: '14000', goods: [{ index: 10, price: 7000, remaining: 2, limit: 50 }] },
+  })
+  let writes = 0
+  const { state } = mountMaplePage(t, overview, () => { writes++; throw new Error('Unexpected write') })
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(state.marketClosed.value, true)
+  assert.equal(state.overview.value.currentPrice, 114)
+  assert.equal(state.canExchange(state.exchangeGoods.value[0]), false)
+  assert.equal(state.canSellPotatoes.value, false)
+  assert.equal(state.canClaimCommission.value, false)
+  await state.submitAction('claim-seeds')
+  await state.submitAction('share')
+  assert.equal(writes, 0)
+
+  overview.value = { ...overview.value, marketOpen: true }
+  state.refreshCount.value++
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(state.marketClosed.value, false)
+  assert.equal(state.canExchange(state.exchangeGoods.value[0]), true)
 })

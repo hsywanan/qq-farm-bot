@@ -48,6 +48,7 @@ function mountCommerceRoutes(app: Application, ctx: AdminContext): void {
         };
     };
 
+    app.post('/api/gift-code/redeem', withAccount((id, req) => ctx.provider.redeemGiftCode(id, req.body?.code)));
     app.get('/api/ranch/automation-options', (_req: Request, res: Response) => res.json({ ok: true, data: require('../../config/ranch-automation').RANCH_ANIMAL_OPTIONS }));
     app.get('/api/ranch', withAccount((accountId: string, req: Request) => ctx.provider.getRanchState(accountId, String(req.query.view || 'animals'), req.query.shopId === undefined ? undefined : Number(req.query.shopId), req.query.hostGid === undefined ? undefined : String(req.query.hostGid))));
     app.post('/api/ranch/illustrated/clear-new', withAccount((accountId: string) => ctx.provider.clearRanchIllustratedNew(accountId)));
@@ -96,6 +97,10 @@ function mountCommerceRoutes(app: Application, ctx: AdminContext): void {
         ctx.provider.operateAutumnActivity(accountId, req.params.key, req.params.action, req.body)
     )));
 
+    app.get('/api/farm-shops', withAccount((accountId: string) => ctx.provider.getFarmShops(accountId)));
+    app.post('/api/farm-shops/purchase', withAccount((accountId: string, req: Request) => (
+        ctx.provider.purchaseFarmShopProduct(accountId, req.body?.shopId, req.body?.goodsId, req.body?.count, req.body?.expectedOffer)
+    )));
     app.get('/api/props-shop', withAccount((accountId: string) => ctx.provider.getPropsShop(accountId)));
     app.post('/api/props-shop/purchase', withAccount((accountId: string, req: Request) => (
         ctx.provider.purchaseProps(accountId, req.body?.goodsId, req.body?.count, req.body?.expectedOffer)

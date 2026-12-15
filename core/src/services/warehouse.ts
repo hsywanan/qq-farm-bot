@@ -9,6 +9,7 @@ const { getFruitName, getPlantByFruitId, getPlantBySeedId, getItemById, getItemI
 const { isAutomationOn } = require('../models/store');
 const { sendMsgAsync, networkEvents, getUserState } = require('../utils/network');
 const { types } = require('../utils/proto');
+const { recordAccountReceipt } = require('./account-ledger');
 const { toLong, toNum, toTimeSec, log, logWarn, sleep, getSystemDateKey } = require('../utils/utils');
 const { getSellConditionContext } = require('./activity-windows');
 const { updateStatusGold } = require('./status');
@@ -92,7 +93,9 @@ async function sellItems(items: any[]): Promise<any> {
     const payload: any[] = requested.map(toSellItem);
     const body: Uint8Array = types.SellRequest.encode(types.SellRequest.create({ items: payload })).finish();
     const { body: replyBody } = await sendMsgAsync('gamepb.itempb.ItemService', 'Sell', body);
-    return types.SellReply.decode(replyBody);
+    const reply = types.SellReply.decode(replyBody);
+    recordAccountReceipt('背包出售', reply.get_items, reply.sell_items);
+    return reply;
 }
 
 async function useItem(itemId: number, count: number = 1, landIds: number[] = [], uid: number = 0): Promise<any> {
@@ -666,6 +669,7 @@ async function sellAllFruits(): Promise<void> {
         return;
     }
     try {
+        const includeGoldenFruits = isAutomationOn('sell_gold_fruits');
         const bagReply: any = await getBag();
         const items: any[] = getBagItems(bagReply);
         const baseContext: SellConditionContext = await getSellConditionContext();
@@ -678,12 +682,11 @@ async function sellAllFruits(): Promise<void> {
             if (id === 7001) continue;
             const count: number = toNum(item.count);
             const expireTime: number = getItemExpireTime(item);
-            if (isFruitItemId(id) && count > 0
-                && !isItemLocked(item)
-                && getEffectiveSellInfo(id, { ...baseContext, expireTime }).sellable) {
-                toSell.push(item);
-                names.push(`${getFruitName(id)}x${count}`);
-            }
+            if (!isFruitItemId(id) || count <= 0 || isItemLocked(item)) continue;
+            const sale = getEffectiveSellInfo(id, { ...baseContext, expireTime });
+            if (!sale.sellable || (!includeGoldenFruits && sale.sells.some((price: { currencyId: number }) => price.currencyId === 1005))) continue;
+            toSell.push(item);
+            names.push(`${getFruitName(id)}x${count}`);
         }
 
         if (toSell.length === 0) {

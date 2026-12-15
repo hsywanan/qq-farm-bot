@@ -192,3 +192,31 @@ test('limited mall uses its own slot, current price and finite availability with
  await assert.rejects(unavailable.service.purchaseMallProduct(1061,1,5,{id:1002,count:25}));
  assert.equal(unavailable.bought.length,0);
 });
+
+
+test('commerce purchasing uses a persistent account guard before entering any purchase flow', async () => {
+ const h=harness();
+ const trackerId=require.resolve('../dist/utils/operation-receipt');
+ const previous=require.cache[trackerId];
+ const priorAccount=process.env.FARM_ACCOUNT_ID;
+ const tracked=[];
+ let blocked=false;
+ require.cache[trackerId]={id:trackerId,filename:trackerId,loaded:true,exports:{runTrackedTask:async(account,task,run)=>{
+  tracked.push({account,task});
+  if(blocked)throw Object.assign(Error('pending verification'),{code:'TASK_RECONCILIATION_REQUIRED'});
+  return run();
+ }}};
+ process.env.FARM_ACCOUNT_ID='commerce-test';
+ try {
+  await h.service.purchaseMallProduct(1053,1,4);
+  blocked=true;
+  await assert.rejects(h.service.purchaseMallProduct(1053,1,4),e=>e.code==='TASK_RECONCILIATION_REQUIRED');
+  await assert.rejects(h.service.purchaseMysteryOffer(1),e=>e.code==='TASK_RECONCILIATION_REQUIRED');
+  assert.equal(h.bought.length,1);
+  assert.deepEqual(tracked.map(v=>v.task),['commerce:purchase','commerce:purchase','commerce:purchase']);
+  assert.ok(tracked.every(v=>v.account==='commerce-test'));
+ } finally {
+  if(previous)require.cache[trackerId]=previous;else delete require.cache[trackerId];
+  if(priorAccount===undefined)delete process.env.FARM_ACCOUNT_ID;else process.env.FARM_ACCOUNT_ID=priorAccount;
+ }
+});

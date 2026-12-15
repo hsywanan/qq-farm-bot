@@ -3,6 +3,12 @@ node_modules/
 bun.lock
 
 # Build output
+/dist/
+
+# Local environment overrides
+.env.local
+.env.*.local
+docker-compose.override.yml
 core/dist/
 web/dist/
 core/client.js

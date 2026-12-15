@@ -13,9 +13,9 @@ import { useCommerceStore } from '@/stores/commerce'
 import { useToastStore } from '@/stores/toast'
 import { getMallLimitLabel, getMallPurchaseAction } from '@/utils/mall-purchase'
 
-type FilterKey = 'all' | 'free' | 'discount' | 'fertilizer' | 'pet' | 'activity'
+type FilterKey = 'all' | 'free' | 'discount' | 'fertilizer' | 'pet' | 'activity' | 'seed-shop' | 'pet-shop' | 'props-shop'
 
-const { slotType, propsShop = false } = defineProps<{ slotType: 1 | 4 | 5, propsShop?: boolean }>()
+const { slotType, shop } = defineProps<{ slotType: 1 | 4 | 5, shop?: 'shops' | 'props' }>()
 
 const accountStore = useAccountStore()
 const commerceStore = useCommerceStore()
@@ -32,12 +32,20 @@ let timer: number | undefined
 const ACTIVITY_ITEM_IDS = new Set([1028, 1029, 1030, 80101, 80102, 80103, 90031, 90032, 90033, 90034, 90041, 29004, 29005, 101305, 101613, 101618, 101619, 6001, 6002, 26030, 90042])
 
 const filters = computed<Array<{ key: FilterKey, label: string }>>(() => {
+  if (shop === 'shops') {
+    return [
+      { key: 'all', label: '全部' },
+      { key: 'seed-shop', label: '种子' },
+      { key: 'pet-shop', label: '宠物' },
+      { key: 'props-shop', label: '道具' },
+    ]
+  }
   const entries: Array<{ key: FilterKey, label: string }> = [
     { key: 'all', label: '全部' },
     { key: 'free', label: '免费' },
     { key: 'discount', label: '折扣' },
   ]
-  if (!propsShop) {
+  if (!shop) {
     entries.push(
       { key: 'fertilizer', label: '化肥' },
       { key: 'pet', label: '狗粮' },
@@ -53,6 +61,12 @@ const filteredGoods = computed(() => {
     const names = [goods.name, ...goods.rewards.map(item => item.name)].join(' ').toLowerCase()
     if (keyword && !names.includes(keyword) && !String(goods.id).includes(keyword))
       return false
+    if (filter.value === 'seed-shop')
+      return goods.type === 2
+    if (filter.value === 'pet-shop')
+      return goods.type === 3
+    if (filter.value === 'props-shop')
+      return goods.type === 4
     if (filter.value === 'free')
       return goods.isFree
     if (filter.value === 'discount')
@@ -81,7 +95,7 @@ function formatDuration(seconds: number) {
 const shopStatus = computed(() => {
   if (!mall.value)
     return ''
-  if (propsShop)
+  if (shop)
     return ''
   if (slotType === 4 && mall.value.membership) {
     return mall.value.membership.isSvip
@@ -106,7 +120,7 @@ function rewardSummary(goods: MallGoodsDto) {
 }
 
 function limitLabel(goods: MallGoodsDto) {
-  return propsShop ? '限购' : getMallLimitLabel(goods.limit?.type)
+  return shop ? '限购' : getMallLimitLabel(goods.limit?.type)
 }
 
 // 只有一种奖励且与商品同名时，名称已经说明内容，只补数量。
@@ -123,7 +137,7 @@ function discountRemaining(goods: MallGoodsDto) {
 }
 
 function load() {
-  commerceStore.fetchMall(String(currentAccountId.value || ''), slotType, propsShop)
+  commerceStore.fetchMall(String(currentAccountId.value || ''), slotType, shop)
 }
 
 function choose(goods: MallGoodsDto) {
@@ -145,7 +159,7 @@ async function purchase(count: number) {
   }
 }
 
-watch(() => [slotType, propsShop], () => {
+watch(() => [slotType, shop], () => {
   selected.value = null
   filter.value = 'all'
   load()
@@ -156,7 +170,7 @@ watch(currentAccountId, () => {
 })
 watch(mall, () => {
   if (selected.value)
-    selected.value = mall.value?.goods.find(goods => goods.id === selected.value?.id) || null
+    selected.value = mall.value?.goods.find(goods => goods.id === selected.value?.id && goods.type === selected.value?.type) || null
 })
 onMounted(() => {
   load()
@@ -185,6 +199,10 @@ onUnmounted(() => {
       <button type="button" title="关闭消息" aria-label="关闭消息" @click="commerceStore.clearMessages">
         <span class="i-carbon-close" />
       </button>
+    </div>
+
+    <div v-if="mall?.unavailableShops?.length" class="shop-message" role="status">
+      <span>{{ mall.unavailableShops.join('、') }}分类暂时读取失败，可刷新重试。</span>
     </div>
 
     <section v-if="mall" class="mall-filters" aria-label="商品筛选">
@@ -220,7 +238,7 @@ onUnmounted(() => {
     <section v-else class="goods-grid" aria-live="polite">
       <article
         v-for="goods in filteredGoods"
-        :key="goods.id"
+        :key="`${goods.type}:${goods.id}`"
         class="goods-card"
         :class="{ 'is-unavailable': !goods.action.enabled }"
       >

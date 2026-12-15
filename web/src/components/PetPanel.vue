@@ -6,6 +6,7 @@ import { NInputNumber } from 'naive-ui/es/input-number'
 import { NModal } from 'naive-ui/es/modal'
 import { storeToRefs } from 'pinia'
 import { computed, onMounted, reactive, ref, watch } from 'vue'
+import PetMaturityGuard from '@/components/PetMaturityGuard.vue'
 import EmptyState from '@/components/ui/EmptyState.vue'
 import { useAccountStore } from '@/stores/account'
 import { useBagStore } from '@/stores/bag'
@@ -168,7 +169,7 @@ async function loadPetInfo() {
     return
   if (!realtimeConnected.value)
     await statusStore.fetchStatus(id)
-  if (account.running && isConnected.value)
+  if (isConnected.value)
     await petStore.fetchPetInfo(id)
 }
 
@@ -225,6 +226,11 @@ function setUseCount(food: DogFoodInfo, value: number | null) {
   useCounts[food.id] = Math.max(1, Math.trunc(Number(value) || 1))
 }
 
+// Initial account hydration may complete after mounting; load when the game connection becomes ready.
+watch(isConnected, (connected) => {
+  if (connected && (!snapshot.value || petStore.accountId !== currentAccountId.value))
+    void loadPetInfo()
+})
 onMounted(loadPetInfo)
 watch(currentAccountId, () => {
   showProtectLogs.value = false
@@ -259,6 +265,14 @@ watch(currentAccountId, () => {
         </template>
       </NButton>
     </div>
+
+    <PetMaturityGuard
+      v-if="currentAccountId"
+      :account-id="currentAccountId"
+      :dogs="petStore.accountId === currentAccountId ? dogs : []"
+      :connected="isConnected"
+      @fed="refreshPetInfo"
+    />
 
     <EmptyState v-if="loading || statusLoading" title="正在读取宠物信息" icon="i-svg-spinners-90-ring-with-bg" />
     <EmptyState v-else-if="!currentAccountId" title="请先选择账号" description="选择账号后查看宠物与狗粮" icon="i-carbon-dog-walker" />
@@ -440,6 +454,9 @@ watch(currentAccountId, () => {
 <style scoped>
 .pet-page {
   container: pet-page / inline-size;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
   color: var(--ui-ink);
 }
 

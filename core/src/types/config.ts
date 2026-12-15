@@ -20,13 +20,34 @@ export interface AutomationConfig extends RanchAutomationConfig {
   farm: boolean;
   farm_harvest_tiangong: boolean;
   farm_push: boolean;
+  farm_keep_activity_seeds: boolean;
+  farm_activity_seed_deadline: boolean;
+  farm_growth_task_planting: boolean;
+  farm_auto_illustrated: boolean;
+  solar_auto_claim: boolean;
+  solar_auto_answer: boolean;
+  activity_deadline_notify?: boolean;
+  daily_report?: boolean;
+  daily_report_hour?: number;
+  farm_auto_collection_rewards: boolean;
+  pet_maturity_guard: boolean;
+  pet_guard_dog_id: number;
+  pet_guard_lead_seconds: number;
+  pet_auto_feed: boolean;
+  pet_feed_keep_days: number;
+  pet_guard_max_seconds: number;
+  pet_guard_recall_seconds: number;
+  pet_auto_buy_food: boolean;
+  pet_buy_food_min_count: number;
+  pet_buy_food_count: number;
+  pet_buy_food_item_id: number;
   land_upgrade: boolean;
-  friend: boolean;
   friend_auto_accept: boolean;
   friend_help_exp_limit: boolean;
   friend_steal: boolean;
   friend_help: boolean;
   friend_bad: boolean;
+  friend_help_protect_dog_only: boolean
   friend_help_protect_dog_ignore_exp_limit: boolean;
   task: boolean;
   fertilizer_gift: boolean;
@@ -40,6 +61,7 @@ export interface AutomationConfig extends RanchAutomationConfig {
   mystery_shop_arrival_notify: boolean;
   mystery_shop_purchase_notify: boolean;
   sell: boolean;
+  sell_gold_fruits: boolean;
   fertilizer: FertilizerMode;
   fertilizer_multi_season: boolean;
   fertilizer_land_types: FertilizerLandType[];
@@ -53,6 +75,8 @@ export interface IntervalConfig {
   farmMin: number;
   farmMax: number;
   friendMin: number;
+  protectDogHelpMin: number
+  protectDogHelpMax: number
   friendMax: number;
   helpMin: number;
   helpMax: number;
@@ -90,6 +114,7 @@ export interface AccountConfig {
   fertilizerBuyCheckIntervalMinutes: number;
   /** 每天检查邮箱奖励的时间（0-23 点，默认 10 点）；到点后每天只触发一次。 */
   emailClaimHour: number;
+  automationPausedUntil: number;
   bagSeedPriority: number[];
   /** 是否为明确排在前面的多格背包种子保留尚未连成布局的空地。 */
   bagSeedMultiLandReservationEnabled: boolean;

@@ -1,13 +1,6 @@
 services:
   qq-farm-bot:
-    build: &app-build
-      context: .
-      dockerfile: core/Dockerfile
-      args:
-        NODE_IMAGE: ${NODE_IMAGE:-node:20.19.6-alpine3.21}
-        PNPM_VERSION: ${PNPM_VERSION:-10.30.2}
-        NPM_REGISTRY: ${NPM_REGISTRY:-https://registry.npmjs.org/}
-    image: &app-image ${FARM_IMAGE:-foch0x97/qq-farm-bot:latest}
+    image: &app-image ${FARM_IMAGE:-foch0x97/farm-helper:latest}
     container_name: qq-farm-bot
     restart: unless-stopped
     ports:
@@ -23,7 +16,11 @@ services:
       - TZ=${TZ:-Asia/Shanghai}
       - NODE_ENV=production
       - ADMIN_PORT=3007
+      - FARM_ADMIN_INITIAL_PASSWORD=${FARM_ADMIN_INITIAL_PASSWORD:-}
+      - FARM_ADMIN_TOTP_SECRET=${FARM_ADMIN_TOTP_SECRET:-}
+      - FARM_TRUST_PROXY=${FARM_TRUST_PROXY:-}
       - FARM_RUNTIME_DIR=/app/runtime
+      - FARM_PANEL_PUBLIC_URL=${FARM_PANEL_PUBLIC_URL:-}
       - FARM_SESSION_SOCKET=/app/runtime/session-host.sock
     healthcheck:
       test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:3007/api/game-version"]
@@ -39,7 +36,6 @@ services:
 
   session-host:
     image: *app-image
-    build: *app-build
     command: ["node", "dist/session/host.js"]
     restart: unless-stopped
     volumes:

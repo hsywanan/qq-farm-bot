@@ -2,11 +2,13 @@
 import { computed } from 'vue'
 import { useRoute } from 'vue-router'
 import { getSpaceMenu } from '@/router/menu'
+import { useAppStore } from '@/stores/app'
 
 const route = useRoute()
+const app = useAppStore()
 
 // 与侧栏使用同一份名称和图标，只在底栏放最常用的页面。
-const MOBILE_ITEMS: Array<[string, string?]> = [['dashboard'], ['personal'], ['activity-center'], ['game-mall', '商城'], ['Configuration', '配置'], ['Settings', '通用']]
+const MOBILE_ITEMS: Array<[string, string?]> = [['dashboard', '概览'], ['personal', '我的'], ['friends', '好友']]
 const items = computed(() => MOBILE_ITEMS.flatMap(([name, shortLabel]) => {
   const inRanch = route.meta.gameSpace === 'ranch'
   const item = getSpaceMenu(inRanch).find(item => item.name === `${inRanch ? 'ranch-' : ''}${name}`)
@@ -23,9 +25,12 @@ const items = computed(() => MOBILE_ITEMS.flatMap(([name, shortLabel]) => {
       class="mobile-bottom-nav__item"
       exact-active-class="mobile-bottom-nav__item--active"
     >
-      <div :class="item.icon" class="mobile-bottom-nav__icon" />
+      <span :class="item.icon" class="mobile-bottom-nav__icon" aria-hidden="true" />
       <span>{{ item.label }}</span>
     </RouterLink>
+    <button type="button" class="mobile-bottom-nav__item" :aria-expanded="app.sidebarOpen" aria-controls="app-sidebar" @click="app.openSidebar">
+      <span class="mobile-bottom-nav__icon i-carbon-menu" aria-hidden="true" /><span>导航</span>
+    </button>
   </nav>
 </template>
 
@@ -33,21 +38,17 @@ const items = computed(() => MOBILE_ITEMS.flatMap(([name, shortLabel]) => {
 .mobile-bottom-nav {
   position: fixed;
   z-index: 35;
-  right: max(14px, env(safe-area-inset-right));
-  bottom: max(12px, env(safe-area-inset-bottom));
-  left: max(14px, env(safe-area-inset-left));
+  right: 0;
+  bottom: 0;
+  left: 0;
   display: none;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   min-height: 66px;
-  padding: 7px 8px;
+  padding: 6px max(8px, env(safe-area-inset-right)) calc(6px + env(safe-area-inset-bottom));
   border: 1px solid rgba(58, 86, 68, 0.12);
-  border-radius: 24px;
-  background: color-mix(in srgb, var(--ui-bg) 84%, transparent);
-  box-shadow:
-    0 16px 42px rgba(55, 75, 61, 0.16),
-    inset 0 1px 0 var(--glass-highlight);
-  -webkit-backdrop-filter: blur(22px) saturate(135%);
-  backdrop-filter: blur(22px) saturate(135%);
+  border-radius: 0;
+  background: var(--ui-surface-solid);
+  box-shadow: none;
 }
 
 @media (max-width: 1023px) {
@@ -63,7 +64,7 @@ const items = computed(() => MOBILE_ITEMS.flatMap(([name, shortLabel]) => {
   justify-content: center;
   flex-direction: column;
   gap: 3px;
-  border-radius: 17px;
+  border-radius: 8px;
   color: var(--ui-muted);
   font-size: 11px;
   line-height: 1.1;
@@ -80,7 +81,7 @@ const items = computed(() => MOBILE_ITEMS.flatMap(([name, shortLabel]) => {
 
 .mobile-bottom-nav__item--active {
   color: var(--ui-primary);
-  background: var(--ui-primary-soft);
+  background: transparent;
   box-shadow: none !important;
 }
 </style>

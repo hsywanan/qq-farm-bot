@@ -1,5 +1,5 @@
-import animals from '../gameConfig/ranch/MCAnimalConfig.json';
-import mutations from '../gameConfig/ranch/MCAnimalMutation.json';
+const animals: typeof import('../gameConfig/ranch/MCAnimalConfig.json') = JSON.parse(require('node:fs').readFileSync(require('./runtime-paths').getResourcePath('gameConfig', 'ranch/MCAnimalConfig.json'), 'utf8'));
+const mutations: typeof import('../gameConfig/ranch/MCAnimalMutation.json') = JSON.parse(require('node:fs').readFileSync(require('./runtime-paths').getResourcePath('gameConfig', 'ranch/MCAnimalMutation.json'), 'utf8'));
 
 export const animalMap = new Map(animals.map(row => [row.id, row]));
 export const cubMap = new Map([

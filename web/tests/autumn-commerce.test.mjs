@@ -18,11 +18,18 @@ function store(t, name, api, account = 'a') {
   new Function('require', 'module', 'exports', outputText)(id => id === '@/api' ? { __esModule: true, default: api, getApiErrorMessage: value => value?.message || 'error' } : require(id), module, module.exports)
   return { value: module.exports[name === 'commerce' ? 'useCommerceStore' : 'useActivityCenterStore'](pinia), select: id => current = id }
 }
-test('new activity directory bindings survive normalization as independent pages', async (t) => {
-  const { value } = store(t, 'activity-center', { get: async () => ({ data: { ok: true, data: { activities: ['wish', 'happy'].map((key, i) => ({ id: String(2026092400 + i * 100), name: key, gameplayKey: key, detailTarget: key, gameplayTargets: [key] })) } } }) })
+test('ended bindings are stripped and pet features stay out of regular activity directories', async (t) => {
+  const activities = [
+    { id: '2026092400', name: '秋祈良愿', gameplayKey: 'wish', detailTarget: 'wish', gameplayTargets: ['wish'] },
+    { id: '2026111707', name: '以薯换福', gameplayKey: 'maple', detailTarget: 'maple', gameplayTargets: ['maple'] },
+    { id: '2026072700', name: '千星游记', gameplayKey: 'stellar', detailTarget: 'travel', gameplayTargets: ['travel', 'solar'] },
+    { id: '2026122500', name: '川蜀纪行', gameplayKey: 'pet-travel', detailTarget: 'pet-travel', gameplayTargets: ['pet-travel'] },
+  ]
+  const { value } = store(t, 'activity-center', { get: async () => ({ data: { ok: true, data: { activities } } }) })
   await value.refresh('a')
-  assert.deepEqual(value.activities.map(a => a.gameplayKey), ['wish', 'happy'])
-  assert.deepEqual(value.activities.map(a => a.detailTarget), ['wish', 'happy'])
+  assert.deepEqual(value.activities.map(a => a.gameplayKey), [null, 'maple', 'stellar'])
+  assert.deepEqual(value.activities.map(a => a.detailTarget), [null, 'maple', 'travel'])
+  assert.deepEqual(value.activities.map(a => a.gameplayTargets), [[], ['maple'], ['travel', 'solar']])
 })
 test('switching mall tabs or accounts clears stale catalog and ignores delayed replies', async (t) => {
   const requests = []
@@ -126,4 +133,25 @@ test('delayed diamond balance cannot leak across accounts or an account round tr
   assert.equal(value.mall.currencies[0].count, 99)
   assert.equal(value.mall.goods[0].price.balance, 99)
   assert.deepEqual(requests.map(request => request.options.headers['x-account-id']), ['a', 'a', 'b', 'b', 'a', 'a'])
+})
+
+test('grouped farm shops buy from the selected category and leave the separate props route intact', async (t) => {
+  const calls = []
+  const { value } = store(t, 'commerce', {
+    get: async url => ({ data: { ok: true, data: { slotType: 0, shopId: url.includes('props') ? 4 : undefined, currencies: [], goods: [] } } }),
+    post: async (url, body) => {
+      calls.push({ url, body })
+      return { data: { ok: true, data: { catalog: null, purchase: { rewards: [] } } } }
+    },
+  })
+  const dog = { id: 13, type: 3, price: { id: 1001, count: 500000 }, rewards: [{ id: 90002, count: 1 }] }
+  await value.fetchMall('a', 1, 'shops')
+  assert.equal(await value.purchaseMall('a', dog, 1), true)
+  assert.equal(calls[0].url, '/api/farm-shops/purchase')
+  assert.equal(calls[0].body.shopId, 3)
+  assert.deepEqual(calls[0].body.expectedOffer.rewards, dog.rewards)
+  await value.fetchMall('a', 1, 'props')
+  await value.purchaseMall('a', { ...dog, type: 4 }, 1)
+  assert.equal(calls[1].url, '/api/props-shop/purchase')
+  assert.equal(calls[1].body.shopId, undefined)
 })

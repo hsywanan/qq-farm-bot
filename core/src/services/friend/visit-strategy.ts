@@ -32,6 +32,7 @@ const {
     leaveFriendFarm,
     helpFarming,
     stealHarvest,
+    canStealFromFriend,
     putInsects,
     putWeeds,
     putInsectsDetailed,
@@ -379,6 +380,7 @@ export function cacheFriendsListFromReply(reply: any): any[] {
             avatarUrl: String(f.avatar_url || '').trim(),
             level: toNum(f.level),
             gold: toNum(f.gold),
+            goldKnown: Object.hasOwn(f, 'gold'),
             plant: f.plant ? {
                 stealNum: toNum(f.plant.steal_plant_num),
                 dryNum: toNum(f.plant.dry_num),
@@ -605,6 +607,9 @@ async function runFarmingWithFallback(
 export async function doFriendOperation(friendGid: any, opType: string, propagateErrors: boolean = false): Promise<any> {
     const gid: number = toNum(friendGid);
     if (!gid) return { ok: false, message: '无效好友ID', opType };
+    if (opType === 'steal' && !canStealFromFriend(gid)) {
+        return { ok: false, opType, count: 0, reason: 'FRIEND_STEAL_BLOCKED', message: '该好友已禁止偷取或处于偷取静默时段' };
+    }
     if (opType === 'bad' && schedulerRef().isBadOperationLimitReached()) {
         return {
             ok: true,
@@ -770,10 +775,11 @@ export async function visitFriend(
     const allowBad: boolean = options.allowBad !== false;
     const ignoreExpLimit: boolean = !!options.ignoreExpLimit;
 
-    const stealEnabled: boolean = allowSteal && !!isAutomationOn('friend_steal');
+    const stealEnabled: boolean = allowSteal && !!isAutomationOn('friend_steal') && canStealFromFriend(gid);
     const badEnabled: boolean = allowBad && !!isAutomationOn('friend_bad');
-    const stopWhenExpLimit: boolean = !!isAutomationOn('friend_help_exp_limit') && !ignoreExpLimit;
-    if (!stopWhenExpLimit) schedulerRef().setCanGetHelpExp(true);
+    const protectDogOnly = !!isAutomationOn('friend_help_protect_dog_only');
+    const stopWhenExpLimit: boolean = !protectDogOnly && !!isAutomationOn('friend_help_exp_limit') && !ignoreExpLimit;
+    if (!stopWhenExpLimit && !protectDogOnly) schedulerRef().setCanGetHelpExp(true);
     const protectDogBypassEnabled: boolean = !!isAutomationOn('friend_help_protect_dog_ignore_exp_limit');
     const expLimitReachedBeforeVisit: boolean = stopWhenExpLimit && !schedulerRef().getCanGetHelpExp();
     // 经验满之后唯一还值得帮忙的对象是挂着护主犬的好友（同气连枝礼包）。
@@ -783,7 +789,8 @@ export async function visitFriend(
         && (!protectDogBypassEnabled || getFriendDogState(gid) !== 'protect');
     const helpEnabled: boolean = options.allowHelp !== false
         && !!isAutomationOn('friend_help')
-        && !helpBlockedByExpLimit;
+        && !helpBlockedByExpLimit
+        && (!protectDogOnly || getFriendDogState(gid) === 'protect');
 
     if (!stealEnabled && !badEnabled && !helpEnabled) {
         // 这一轮对这位好友无事可做：一个请求都不发
@@ -825,8 +832,10 @@ export async function visitFriend(
         // 1. 帮助操作 (除草/除虫/浇水)
         const protectDogBypass: boolean = protectDogBypassEnabled && canBypassHelpExpLimitForProtectDog(enterReply);
         const effectiveStopWhenExpLimit: boolean = stopWhenExpLimit && !protectDogBypass;
-        if (!helpEnabled) {
-            // 自动帮忙关闭，直接跳过帮助操作
+        const hasProtectDog = isProtectDog(enterReply.brief_dog_info ?? enterReply.briefDogInfo);
+        const helpModeChanged = protectDogOnly !== !!isAutomationOn('friend_help_protect_dog_only');
+        if (!helpEnabled || !isAutomationOn('friend_help') || helpModeChanged || (protectDogOnly && !hasProtectDog)) {
+            // 宠物可能在缓存确认后被收回，按本次访问回执复核。
         } else if (effectiveStopWhenExpLimit && !schedulerRef().getCanGetHelpExp()) {
             // 今日已达到经验上限后停止帮忙
         } else {
@@ -834,7 +843,7 @@ export async function visitFriend(
             const allExpIds: number[] = [10005, 10006, 10007];
             const allowByExp: boolean = (!effectiveStopWhenExpLimit) || (schedulerRef().canGetExpByCandidates(allExpIds) && schedulerRef().getCanGetHelpExp());
             if (allHelpLandIds.length > 0 && allowByExp) {
-                const outcome: FarmingOutcome = await runFarmingWithFallback(gid, allHelpLandIds, stopWhenExpLimit, getHelpSnapshotKey(lands));
+                const outcome: FarmingOutcome = await runFarmingWithFallback(gid, allHelpLandIds, effectiveStopWhenExpLimit, getHelpSnapshotKey(lands));
                 if (outcome.landCount > 0) {
                     const parts: string[] = [];
                     if (status.needWeed.length) parts.push(`草${status.needWeed.length}`);

@@ -1,0 +1,14 @@
+{
+  "source": "official-client",
+  "bundle": "extraRes",
+  "version": "08104",
+  "atlas": "1bab450e2.e787c.png",
+  "sprite": "gui/texture/petdog/petTravel/TravelBattlePassUI/img_travelBattlePass_topIcon/spriteFrame",
+  "rect": {
+    "x": 3,
+    "y": 354,
+    "width": 248,
+    "height": 252
+  },
+  "rotated": false
+}

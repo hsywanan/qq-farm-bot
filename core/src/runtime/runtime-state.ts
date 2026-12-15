@@ -1,6 +1,7 @@
+import { ADMIN_OWNER_ID } from '../models/panel-users';
 export {};
 const { EventEmitter } = require('node:events');
-const { getRuntimeConfig } = require('../config/config');
+const { getDefaultSystemConfig, getRuntimeConfig } = require('../config/config');
 const { createModuleLogger } = require('../services/logger');
 const { getTodayKey, loadPersistedStats } = require('../services/stats');
 const { formatSystemDateTime24 } = require('../utils/utils');
@@ -59,20 +60,24 @@ function createRuntimeState(options: RuntimeStateOptions) {
 
     function buildConfigSnapshotForAccount(accountId: string): any {
         const { ui: _ui, ...accountConfig } = store.getConfigSnapshot(accountId);
+        const runtime = getRuntimeConfig();
+        const account = store.getAccounts?.()?.accounts?.find((entry: { id: string }) => entry.id === accountId);
+        const memberAccount = account?.ownerId && account.ownerId !== ADMIN_OWNER_ID;
         return {
             ...accountConfig,
-            systemTimeZone: getRuntimeConfig().timeZone,
-            systemServerUrl: getRuntimeConfig().serverUrl,
-            systemClientVersion: getRuntimeConfig().clientVersion,
-            systemWxClientVersion: getRuntimeConfig().wxClientVersion,
-            systemDeviceInfo: getRuntimeConfig().deviceInfo,
+            systemTimeZone: runtime.timeZone,
+            // Panel-wide custom gateways must never receive another user's game login Code.
+            systemServerUrl: memberAccount ? getDefaultSystemConfig().serverUrl : runtime.serverUrl,
+            systemClientVersion: runtime.clientVersion,
+            systemWxClientVersion: runtime.wxClientVersion,
+            systemDeviceInfo: runtime.deviceInfo,
             __revision: configRevision,
         };
     }
 
     function log(tag: string, msg: string, extra: Record<string, any> = {}): void {
         const time = formatSystemDateTime24();
-        const level = tag === '错误' ? 'error' : 'info';
+        const level = tag === '错误' || extra.isWarn ? 'error' : 'info';
         runtimeLogger[level](msg, { tag, ...extra });
         const moduleName = (tag === '系统' || tag === '错误') ? 'system' : '';
         const entry: LogEntry = {

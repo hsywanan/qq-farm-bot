@@ -419,11 +419,11 @@ function formatLogTime(timeStr: string) {
       </h3>
 
       <div class="run-log-filters">
-        <BaseSelect v-model="filter.module" :options="modules" @change="onLogFilterChange" />
-        <BaseSelect v-model="filter.submodule" :options="submoduleOptions" @change="onLogFilterChange" />
-        <BaseSelect v-model="filter.event" :options="events" @change="onLogFilterChange" />
-        <BaseSelect v-model="filter.level" :options="levels" @change="onLogFilterChange" />
-        <BaseInput v-model="filter.keyword" placeholder="关键词" clearable @keyup.enter="onLogSearchTrigger" @clear="onLogSearchTrigger" />
+        <BaseSelect v-model="filter.module" aria-label="日志模块" :options="modules" @change="onLogFilterChange" />
+        <BaseSelect v-model="filter.submodule" aria-label="日志子模块" :options="submoduleOptions" @change="onLogFilterChange" />
+        <BaseSelect v-model="filter.event" aria-label="日志事件" :options="events" @change="onLogFilterChange" />
+        <BaseSelect v-model="filter.level" aria-label="日志级别" :options="levels" @change="onLogFilterChange" />
+        <BaseInput v-model="filter.keyword" aria-label="日志关键词" placeholder="关键词" clearable @keyup.enter="onLogSearchTrigger" @clear="onLogSearchTrigger" />
         <div class="run-log-filters__buttons">
           <BaseButton variant="primary" class="run-log-filters__icon" title="搜索日志" aria-label="搜索日志" @click="onLogSearchTrigger">
             <span class="i-carbon-search" />
@@ -507,7 +507,7 @@ function formatLogTime(timeStr: string) {
 .log-row--warn .log-row__tag { color: var(--ui-warning); }
 .log-row--error { border-left-color: var(--ui-danger); background: color-mix(in srgb, var(--ui-danger-soft) 80%, transparent); }
 .log-row--error .log-row__tag, .log-row--error .log-row__msg { color: var(--ui-danger); }
-.run-log-to-latest { position: absolute; right: 16px; bottom: 14px; display: flex; align-items: center; gap: 4px; padding: 5px 12px; border-radius: 999px; font-size: 12px; color: var(--ui-ink); background: color-mix(in srgb, var(--ui-surface-strong) 82%, transparent); border: 1px solid var(--ui-border); backdrop-filter: blur(4px); }
+.run-log-to-latest { position: absolute; right: 16px; bottom: 14px; display: flex; align-items: center; gap: 4px; padding: 5px 12px; border-radius: 999px; font-size: 12px; color: var(--ui-ink); background: color-mix(in srgb, var(--ui-surface-strong) 82%, transparent); border: 1px solid var(--ui-border);  }
 .run-log-to-latest:hover { background: var(--ui-surface-strong); }
 @media (max-width: 640px) {
   .log-row { grid-template-columns: auto minmax(0, 1fr); gap: 2px 8px; }

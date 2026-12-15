@@ -8,14 +8,14 @@ import BaseSwitch from '@/components/ui/BaseSwitch.vue'
 import BaseInput from '@/components/ui/BaseInput.vue'
 import { useAccountStore } from '@/stores/account'
 
-const props = defineProps<{ accountId?: string }>()
+const props = withDefaults(defineProps<{ accountId?: string, renewalOnly?: boolean, renewalNoticeId?: string, saveNewDefaults?: boolean }>(), { saveNewDefaults: true })
 const remark = defineModel<string>('remark', { required: true })
 const emit = defineEmits<{ close: [] }>()
 const accountStore = useAccountStore()
 const authorizationSaved = ref(false)
 const accountId = ref(props.accountId || '')
-const channels = [{ id: 'yyb', name: '应用宝', description: '应用宝微信授权' }, { id: 'pcmgr', name: 'PCMgr', description: '腾讯电脑管家微信授权' }] as const
-const channel = ref<'yyb' | 'pcmgr'>('yyb')
+const channels = [{ id: 'gameassist', name: '手游助手', description: '腾讯手游助手微信授权' }, { id: 'yyb', name: '应用宝', description: '应用宝微信授权' }, { id: 'pcmgr', name: '腾讯电脑管家', description: '腾讯电脑管家微信授权' }] as const
+const channel = ref<'yyb' | 'pcmgr' | 'gameassist'>('yyb')
 const channelDescription = computed(() => channels.find(item => item.id === channel.value)?.description)
 const config = reactive({ enabled: true, reconnectDelayMin: 3, reconnectMaxAttempts: 3 })
 const state = ref<any>(null)
@@ -97,6 +97,10 @@ async function poll(version: number) {
       const result = await api.post(`/api/yyb-scan/tasks/${taskId}/complete`, { ...config, remark: remark.value.trim(), ...(props.accountId ? { accountId: props.accountId } : {}) }, { signal: controller.signal, timeout: 120000, skipErrorToast: true } as any)
       if (version !== generation || disposed) return
       if (!result.data.ok) throw new Error(getApiErrorMessage(result.data))
+      if (result.data.data.startup === 'identity_rejected') {
+        await accountStore.fetchAccounts()
+        throw new Error('微信游戏账号已存在或与原账号不一致。请从账号管理进入原账号后重新扫码。')
+      }
       accountId.value = String(result.data.data.accountId)
       authorizationSaved.value = true
       scanning.value = false
@@ -107,7 +111,8 @@ async function poll(version: number) {
         error.value = '账号未能启动，可从账号列表重新启动。已开启自动重连时，也可在此点击「立即重连」。'
       }
       void accountStore.fetchAccounts().catch(() => undefined)
-      void loadConfig().catch(() => undefined)
+      if (!props.renewalOnly)
+        void loadConfig().catch(() => undefined)
       return
     }
     if (['expired', 'cancelled', 'failed'].includes(scanStatus)) throw new Error('二维码已失效，请重新获取')
@@ -131,13 +136,17 @@ async function start() {
   scanning.value = true; error.value = ''; status.value = '正在获取二维码…'
   controller = new AbortController()
   try {
-    const response = await api.post('/api/yyb-scan/tasks', { channel: channel.value }, { signal: controller.signal, timeout: 40000, skipErrorToast: true } as any)
+    const payload = props.renewalOnly
+      ? { renewalAccountId: props.accountId, renewalNoticeId: props.renewalNoticeId }
+      : { channel: channel.value }
+    const response = await api.post('/api/yyb-scan/tasks', payload, { signal: controller.signal, timeout: 40000, skipErrorToast: true } as any)
     const task = response.data.data
     if (version !== generation || disposed) {
       if (task?.taskId) void api.delete(`/api/yyb-scan/tasks/${task.taskId}`, { skipErrorToast: true } as any).catch(() => undefined)
       return
     }
     if (!response.data.ok || !task?.taskId || !task?.qrUrl) throw new Error(getApiErrorMessage(response.data, '获取二维码失败'))
+    if (props.renewalOnly && channels.some(item => item.id === task.channel)) channel.value = task.channel
     taskId = task.taskId
     const image = await api.get(task.qrUrl, { responseType: 'blob', signal: controller.signal, skipErrorToast: true } as any)
     if (version !== generation || disposed) return
@@ -150,13 +159,23 @@ async function start() {
     error.value = getApiErrorMessage(e, '获取二维码失败'); scanning.value = false
   }
 }
-onMounted(async () => { try { await loadConfig(true) } catch {} if (!disposed) { void start(); void pollState() } })
+onMounted(async () => {
+  if (!props.renewalOnly) {
+    try { await loadConfig(true) } catch {}
+  }
+  if (!disposed) {
+    void start()
+    if (!props.renewalOnly)
+      void pollState()
+  }
+})
 onBeforeUnmount(() => { disposed = true; cancel(); if (stateTimer) clearTimeout(stateTimer) })
 </script>
 
 <template>
   <section class="space-y-4" role="tabpanel" aria-label="微信登录">
     <BaseInput
+      v-if="!renewalOnly"
       v-model="remark"
       label="账号备注（可留空）"
       :placeholder="accountId ? '留空时保留现有备注' : '留空时使用微信昵称'"
@@ -164,6 +183,7 @@ onBeforeUnmount(() => { disposed = true; cancel(); if (stateTimer) clearTimeout(
       class="farm-input"
     />
     <NRadioGroup
+      v-if="!renewalOnly"
       :value="channel"
       :disabled="authorizationSaved"
       name="wechat-authorization-channel"
@@ -174,6 +194,8 @@ onBeforeUnmount(() => { disposed = true; cancel(); if (stateTimer) clearTimeout(
         <NRadio v-for="item in channels" :key="item.id" :value="item.id">{{ item.name }}</NRadio>
       </div>
     </NRadioGroup>
+    <p v-else class="text-sm opacity-70">请使用原微信账号。授权渠道沿用账号原设置。</p>
+    <p v-if="!renewalOnly && !props.accountId && !authorizationSaved" class="text-xs opacity-70">同一个微信游戏账号切换渠道时，请从账号管理编辑原账号。</p>
     <div class="flex flex-col items-center gap-3 py-2 text-center text-sm">
       <div v-if="qr" class="bg-white p-2">
         <img :src="qr" class="h-52 w-52 object-contain" :alt="`${channelDescription}二维码`">
@@ -183,7 +205,7 @@ onBeforeUnmount(() => { disposed = true; cancel(); if (stateTimer) clearTimeout(
       </div>
       <p v-if="qr || !scanning" role="status">{{ status }}</p>
     </div>
-    <div class="space-y-3">
+    <div v-if="!renewalOnly" class="space-y-3">
       <BaseSwitch v-model="config.enabled" label="开启掉线自动重连" />
       <div class="grid grid-cols-2 gap-3">
         <div class="min-w-0 space-y-2">
@@ -212,10 +234,10 @@ onBeforeUnmount(() => { disposed = true; cancel(); if (stateTimer) clearTimeout(
       <div class="flex flex-wrap items-center justify-between gap-2">
         <span class="text-sm opacity-70" role="status">{{ connection }}</span>
         <div class="flex gap-2">
-          <BaseButton size="sm" variant="outline" :loading="retrying" :disabled="state?.pending || state?.phase === 'online'" @click="retry">
+          <BaseButton size="sm" variant="outline" :loading="retrying" :disabled="!state?.available || state?.pending || state?.phase === 'online'" @click="retry">
             立即重连
           </BaseButton>
-          <BaseButton size="sm" variant="primary" :loading="saving" @click="save">保存</BaseButton>
+          <BaseButton v-if="state?.available || saveNewDefaults" size="sm" variant="primary" :loading="saving" @click="save">保存</BaseButton>
         </div>
       </div>
     </div>

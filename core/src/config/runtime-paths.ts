@@ -12,7 +12,21 @@ function getResourceRoot(): string {
 }
 
 function getResourcePath(...segments: string[]): string {
-    return path.join(getResourceRoot(), ...segments);
+    const builtin=path.join(getResourceRoot(), ...segments);
+    if(segments[0]==='gameConfig') {
+        const directory=path.join(getDataDir(),'official-resources');
+        const pointer=path.join(directory,'active.json');
+        if(fs.existsSync(pointer)) {
+            const active=JSON.parse(fs.readFileSync(pointer,'utf8')).active;
+            if(active!=='builtin') {
+                if(typeof active!=='string'||!(/^[a-f0-9]{64}$/).test(active))throw new Error('官方资源版本标识无效');
+                const candidate=path.join(directory,active,...segments.slice(1));
+                if(fs.existsSync(candidate))return candidate;
+                if(segments.length===1)throw new Error('已安装的官方资源目录不存在，请回滚资源');
+            }
+        }
+    }
+    return builtin;
 }
 
 function getAppRootForWritable(): string {
@@ -54,6 +68,7 @@ function getShareFilePath(): string {
 
 module.exports = {
     isPackaged,
+    getResourceRoot,
     getResourcePath,
     getRuntimePaths,
     getWebRootInfo,

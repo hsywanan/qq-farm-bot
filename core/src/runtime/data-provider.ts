@@ -1,5 +1,6 @@
 export {};
 import type { YybScanReconnect } from './yyb-scan-reconnect';
+import { PORTABLE_SETTINGS } from '../config/strategy-template';
 const { findAccountByRef, normalizeAccountRef, resolveAccountId: resolveAccountIdByList } = require('../services/account-resolver');
 const { getSchedulerRegistrySnapshot } = require('../services/scheduler');
 
@@ -18,10 +19,12 @@ interface DataProviderOptions {
     broadcastConfigToWorkers: (accountId?: string) => void;
     buildConfigSnapshotForAccount: (accountId: string) => any;
     broadcastGameConfigReload?: () => void;
-    startWorker: (account: any) => boolean | Promise<boolean>;
+    startWorker: (account: any, refreshWechat?: boolean) => boolean | Promise<boolean>;
     stopWorker: (account: any) => void | Promise<void>;
     restartWorker: (account: any) => boolean | Promise<boolean>;
     yybScan?: YybScanReconnect;
+    waitForWxIdentity?: (id: string) => Promise<'accepted' | 'rejected' | 'pending'>;
+    recheckPanelEntitlements?: () => void;
 }
 
 function createDataProvider(options: DataProviderOptions) {
@@ -44,6 +47,7 @@ function createDataProvider(options: DataProviderOptions) {
         stopWorker,
         restartWorker,
         yybScan,
+        recheckPanelEntitlements,
     } = options;
 
     function getStoredAccountsList(): any[] {
@@ -163,6 +167,9 @@ function createDataProvider(options: DataProviderOptions) {
         claimDogSkillGifts: (accountRef: string) => (
             callWorkerApi(resolveAccountRefId(accountRef), 'claimDogSkillGifts')
         ),
+        runPetAutoFeed: (accountRef: string) => (
+            callWorkerApi(resolveAccountRefId(accountRef), 'runPetAutoFeed')
+        ),
         getPetInfo: (accountRef: string) => (
             callWorkerApi(resolveAccountRefId(accountRef), 'getPetInfo')
         ),
@@ -184,8 +191,12 @@ function createDataProvider(options: DataProviderOptions) {
         getDailyGifts: (accountRef: string) => callWorkerApi(resolveAccountRefId(accountRef), 'getDailyGiftOverview', true),
         getActivityDirectorySnapshot: (accountRef: string) => callWorkerApi(resolveAccountRefId(accountRef), 'getActivityDirectorySnapshot'),
         getRanchActivityDirectorySnapshot: (accountRef: string) => callWorkerApi(resolveAccountRefId(accountRef), 'getRanchActivityDirectorySnapshot'),
+        redeemGiftCode: (accountRef: string, code: string) => callWorkerApi(resolveAccountRefId(accountRef), 'redeemGiftCode', code),
         getMapleMarketOverview: (accountRef: string) => callWorkerApi(resolveAccountRefId(accountRef), 'getMapleMarketOverview'),
         getMapleMarketPurchaseRecords: (accountRef: string) => callWorkerApi(resolveAccountRefId(accountRef), 'getMapleMarketPurchaseRecords'),
+        getMapleFriendShopQuotes: (accountRef: string, shops: unknown) => callWorkerApi(resolveAccountRefId(accountRef), 'getMapleFriendShopQuotes', shops),
+        sellMapleMarketPotatoes: (accountRef: string, count: unknown, price: unknown, shop?: unknown) => callWorkerApi(resolveAccountRefId(accountRef), 'sellMapleMarketPotatoes', count, price, shop),
+        claimMapleMarketCommission: (accountRef: string) => callWorkerApi(resolveAccountRefId(accountRef), 'claimMapleMarketCommission'),
         claimMapleMarketSeeds: (accountRef: string) => callWorkerApi(resolveAccountRefId(accountRef), 'claimMapleMarketSeeds'),
         shareMapleMarketQuote: (accountRef: string) => callWorkerApi(resolveAccountRefId(accountRef), 'shareMapleMarketQuote'),
         exchangeMapleMarketGoods: (accountRef: string, index: unknown, price: unknown, remaining: unknown, count: unknown) => (
@@ -258,6 +269,10 @@ function createDataProvider(options: DataProviderOptions) {
         operateShareRewardActivity: (accountRef: string, activityId: string, action: string, input: any) => callWorkerApi(resolveAccountRefId(accountRef), 'operateShareRewardActivity', activityId, action, input),
         getAutumnActivity: (accountRef: string, key: string) => callWorkerApi(resolveAccountRefId(accountRef), 'getAutumnActivity', key),
         operateAutumnActivity: (accountRef: string, key: string, action: string, input: unknown) => callWorkerApi(resolveAccountRefId(accountRef), 'operateAutumnActivity', key, action, input),
+        getFarmShops: (accountRef: string) => callWorkerApi(resolveAccountRefId(accountRef), 'getFarmShops'),
+        purchaseFarmShopProduct: (accountRef: string, shopId: unknown, goodsId: unknown, count: unknown, expectedOffer: unknown) => (
+            callWorkerApi(resolveAccountRefId(accountRef), 'purchaseFarmShopProduct', shopId, goodsId, count, expectedOffer)
+        ),
         getPropsShop: (accountRef: string) => callWorkerApi(resolveAccountRefId(accountRef), 'getPropsShop'),
         purchaseProps: (accountRef: string, goodsId: unknown, count: unknown, expectedOffer: unknown) => (
             callWorkerApi(resolveAccountRefId(accountRef), 'purchaseProps', goodsId, count, expectedOffer)
@@ -268,6 +283,35 @@ function createDataProvider(options: DataProviderOptions) {
         purchaseMallProduct: (accountRef: string, goodsId: unknown, count: unknown, slotType: unknown, expectedPrice?: unknown) => (
             callWorkerApi(resolveAccountRefId(accountRef), 'purchaseMallProduct', goodsId, count, slotType, expectedPrice)
         ),
+        getTravelActivity: (accountRef: string, ...args: any[]) => callWorkerApi(resolveAccountRefId(accountRef), 'getTravelActivity', ...args),
+        getTravelMap: (accountRef: string, ...args: any[]) => callWorkerApi(resolveAccountRefId(accountRef), 'getTravelMap', ...args),
+        getTravelDiaries: (accountRef: string, ...args: any[]) => callWorkerApi(resolveAccountRefId(accountRef), 'getTravelDiaries', ...args),
+        getTravelPass: (accountRef: string, ...args: any[]) => callWorkerApi(resolveAccountRefId(accountRef), 'getTravelPass', ...args),
+        getTravelCardHolders: (accountRef: string, ...args: any[]) => callWorkerApi(resolveAccountRefId(accountRef), 'getTravelCardHolders', ...args),
+        unlockTravelPass: (accountRef: string, ...args: any[]) => callWorkerApi(resolveAccountRefId(accountRef), 'unlockTravelPass', ...args),
+        claimTravelPass: (accountRef: string, ...args: any[]) => callWorkerApi(resolveAccountRefId(accountRef), 'claimTravelPass', ...args),
+        placeTravelItem: (accountRef: string, ...args: any[]) => callWorkerApi(resolveAccountRefId(accountRef), 'placeTravelItem', ...args),
+        sendTravelInvite: (accountRef: string, ...args: any[]) => callWorkerApi(resolveAccountRefId(accountRef), 'sendTravelInvite', ...args),
+        claimTravelInitialItem: (accountRef: string, ...args: any[]) => callWorkerApi(resolveAccountRefId(accountRef), 'claimTravelInitialItem', ...args),
+        claimTravelLetter: (accountRef: string, ...args: any[]) => callWorkerApi(resolveAccountRefId(accountRef), 'claimTravelLetter', ...args),
+        claimTravelSettle: (accountRef: string, ...args: any[]) => callWorkerApi(resolveAccountRefId(accountRef), 'claimTravelSettle', ...args),
+        buyTravelFood: (accountRef: string, ...args: any[]) => callWorkerApi(resolveAccountRefId(accountRef), 'buyTravelFood', ...args),
+        unlockTravelCard: (accountRef: string, ...args: any[]) => callWorkerApi(resolveAccountRefId(accountRef), 'unlockTravelCard', ...args),
+        withdrawTravelDog: (accountRef: string, ...args: any[]) => callWorkerApi(resolveAccountRefId(accountRef), 'withdrawTravelDog', ...args),
+        deployTravelDog: (accountRef: string, ...args: any[]) => callWorkerApi(resolveAccountRefId(accountRef), 'deployTravelDog', ...args),
+        getCloseFriendOverview: (accountRef: string, ...args: any[]) => callWorkerApi(resolveAccountRefId(accountRef), 'getCloseFriendOverview', ...args),
+        applyCloseFriend: (accountRef: string, ...args: any[]) => callWorkerApi(resolveAccountRefId(accountRef), 'applyCloseFriend', ...args),
+        acceptCloseFriend: (accountRef: string, ...args: any[]) => callWorkerApi(resolveAccountRefId(accountRef), 'acceptCloseFriend', ...args),
+        rejectCloseFriend: (accountRef: string, ...args: any[]) => callWorkerApi(resolveAccountRefId(accountRef), 'rejectCloseFriend', ...args),
+        dissolveCloseFriend: (accountRef: string, ...args: any[]) => callWorkerApi(resolveAccountRefId(accountRef), 'dissolveCloseFriend', ...args),
+        setCloseFriendRemark: (accountRef: string, ...args: any[]) => callWorkerApi(resolveAccountRefId(accountRef), 'setCloseFriendRemark', ...args),
+        claimCloseFriendReward: (accountRef: string, ...args: any[]) => callWorkerApi(resolveAccountRefId(accountRef), 'claimCloseFriendReward', ...args),
+        markCloseFriendInteractionsViewed: (accountRef: string, ...args: any[]) => callWorkerApi(resolveAccountRefId(accountRef), 'markCloseFriendInteractionsViewed', ...args),
+        markCloseFriendApplicationsViewed: (accountRef: string, ...args: any[]) => callWorkerApi(resolveAccountRefId(accountRef), 'markCloseFriendApplicationsViewed', ...args),
+        getRareShop: (accountRef: string, ...args: any[]) => callWorkerApi(resolveAccountRefId(accountRef), 'getRareShop', ...args),
+        purchaseRareShop: (accountRef: string, ...args: any[]) => callWorkerApi(resolveAccountRefId(accountRef), 'purchaseRareShop', ...args),
+        getFriendRankings: (accountRef:string)=>callWorkerApi(resolveAccountRefId(accountRef),'getFriendRankings'),
+        readNextRankingCareers: (accountRef:string)=>callWorkerApi(resolveAccountRefId(accountRef),'readNextRankingCareers'),
         getMysteryShop: (accountRef: string) => callWorkerApi(resolveAccountRefId(accountRef), 'getMysteryShop'),
         purchaseMysteryOffer: (accountRef: string, npcId: unknown) => (
             callWorkerApi(resolveAccountRefId(accountRef), 'purchaseMysteryOffer', npcId)
@@ -316,31 +360,10 @@ function createDataProvider(options: DataProviderOptions) {
             if (!Object.hasOwn(snapshot, 'plantingStrategy')) copyIfPresent('strategy', 'plantingStrategy');
             copyIfPresent('preferredSeedId');
             if (!Object.hasOwn(snapshot, 'preferredSeedId')) copyIfPresent('seedId', 'preferredSeedId');
-            for (const key of [
-                'automation',
-                'intervals',
-                'friendQuietHours',
-                'stealDelaySeconds',
-                'plantOrderRandom',
-                'plantDelaySeconds',
-                'fertilizerBuyOrganicCount',
-                'fertilizerBuyOrganicThresholdHours',
-                'fertilizerBuyNormalCount',
-                'fertilizerBuyNormalThresholdHours',
-                'fertilizerBuyCheckIntervalMinutes',
-                'emailClaimHour',
-                'bagSeedPriority',
-                'bagSeedMultiLandReservationEnabled',
-                'bagSeedLandTypes',
-                'bagSeedFallbackStrategy',
-                'autoAcceptFriendMinLevel',
-                'autoAcceptRequireOwnLevel',
-                'autoAcceptHarvestStealEnabled',
-                'autoAcceptHarvestStealHarvest',
-                'autoAcceptHarvestStealSteal',
-            ]) {
-                copyIfPresent(key);
+            for (const key of PORTABLE_SETTINGS) {
+                if (key !== 'plantingStrategy' && key !== 'preferredSeedId') copyIfPresent(key);
             }
+            copyIfPresent('automationPausedUntil');
 
             // One apply performs the only persistence for this save request.
             store.applyConfigSnapshot(snapshot, { accountId });
@@ -438,15 +461,17 @@ function createDataProvider(options: DataProviderOptions) {
             return data;
         },
 
+        recheckPanelEntitlements,
+        waitForWxIdentity: options.waitForWxIdentity,
         getYybScan: (id: string) => yybScan?.status(id),
         configureYybScan: (id: string, config: any) => yybScan?.configure(id, config),
         retryYybScan: (id: string) => yybScan?.retryNow(id),
 
-        startAccount: async (accountRef: string) => {
+        startAccount: async (accountRef: string, refreshWechat = false) => {
             const accountId = resolveAccountRefId(accountRef);
             const acc = findAccountByAnyRef(accountId || accountRef);
             if (!acc) return false;
-            const started = await startWorker(acc);
+            const started = await startWorker(acc, refreshWechat);
             return started || !!(workers[accountId] && !workers[accountId].stopping && !workers[accountId].terminalHandled);
         },
 

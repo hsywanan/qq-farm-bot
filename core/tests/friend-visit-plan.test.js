@@ -30,6 +30,34 @@ function baseInput(overrides = {}) {
     };
 }
 
+test('protect-dog-only help ignores experience and preserves eligible steal visits', () => {
+    const plan = buildFriendVisitPlan(baseInput({
+        friends: [friend(1, { dry: 1 }), friend(2, { dry: 1, steal: 2 }), friend(3, { dry: 1 }), friend(4, { dry: 1 })],
+        blacklist: new Set([4]),
+        protectDogOnly: true,
+        helpAllowedForAll: false,
+        protectDogBypassEnabled: false,
+        getDogState: gid => gid === 1 || gid === 4 ? 'protect' : gid === 2 ? 'none' : 'unknown',
+    }));
+    assert.deepEqual(plan.visits.map(({ gid, wantHelp, wantSteal }) => [gid, wantHelp, wantSteal]), [
+        [2, false, true],
+        [1, true, false],
+    ]);
+});
+
+test('steal-only policy omits pure stealing visits but retains help for the same friend', () => {
+    const plan = buildFriendVisitPlan(baseInput({
+        friends: [friend(1, { steal: 3 }), friend(2, { steal: 3, dry: 2 }), friend(3, { steal: 1 })],
+        stealAllowed: gid => gid === 3,
+        badEnabled: false,
+    }));
+    assert.deepEqual(plan.visits.map(row => row.gid), [2, 3]);
+    assert.equal(plan.visits[0].wantSteal, false);
+    assert.equal(plan.visits[0].wantHelp, true);
+    assert.equal(plan.stealCount, 1);
+    assert.equal(plan.helpCount, 1);
+});
+
 test('既能偷又要帮的好友只安排一次访问，三件事在同一次进农场里做完', () => {
     const plan = buildFriendVisitPlan(baseInput({
         friends: [friend(1, { steal: 3, dry: 2 })],

@@ -1,3 +1,5 @@
+import { openPanelSecret, sealPanelSecret } from '../panel-secrets';
+
 export {};
 
 const fs = require('node:fs');
@@ -7,6 +9,30 @@ const { readJsonFileStrict, writeTextFileAtomic, storageError } = require('../..
 
 const FORMAT_VERSION = 1;
 const FORMAT_FILE = '.format.json';
+const PUSH_FIELDS = ['endpoint', 'token', 'secret'] as const;
+
+function protectPushConfig(document: Record<string, any>, encrypt: boolean): Record<string, any> {
+    const input = document.offlineReminder;
+    if (!input || typeof input !== 'object' || Array.isArray(input)) return document;
+    const protectedInput = input.credentialFormat === 1;
+    if (!encrypt && !protectedInput || encrypt && protectedInput) return document;
+    const transform = (value: any, label: string) => {
+        if (!value || typeof value !== 'object' || Array.isArray(value)) return value;
+        const entry = { ...value };
+        for (const field of PUSH_FIELDS) {
+            if (typeof entry[field] !== 'string' || !entry[field]) continue;
+            const context = JSON.stringify(['global-offline-reminder', label, field]);
+            entry[field] = encrypt ? sealPanelSecret(entry[field], context) : openPanelSecret(entry[field], context);
+        }
+        return entry;
+    };
+    const reminder = transform(input, 'default');
+    if (Array.isArray(input.channels)) reminder.channels = input.channels.map((channel: any, index: number) =>
+        transform(channel, String(index)));
+    if (encrypt) reminder.credentialFormat = 1;
+    else delete reminder.credentialFormat;
+    return { ...document, offlineReminder: reminder };
+}
 
 function assertObject(value: any, file: string): Record<string, any> {
     if (!value || typeof value !== 'object' || Array.isArray(value)) {
@@ -80,7 +106,10 @@ function createConfigStorage(storeFile: string) {
         const { accountConfigs: _accounts, accountConfigStorageVersion: _version, ...document } = data;
         if (split) document.accountConfigStorageVersion = FORMAT_VERSION;
         let json: string;
-        try { json = JSON.stringify(document, null, 2); }
+        try {
+            json = JSON.stringify(document, null, 2) === JSON.stringify(globalDocument, null, 2)
+                && globalJson !== null ? globalJson : JSON.stringify(protectPushConfig(document, true), null, 2);
+        }
         catch (error: any) { throw storageError('保存', storeFile, error); }
         if (json !== globalJson) {
             try { writeTextFileAtomic(storeFile, json); }
@@ -96,7 +125,7 @@ function createConfigStorage(storeFile: string) {
             for (const [id, config] of Object.entries(configs)) assertObject(config, path.join(stage, accountFilename(id)));
             // Failed attempts leave the original source intact. A staged directory
             // is never loaded; only its final atomic rename publishes the format.
-            if (backup) fs.copyFileSync(storeFile, `${storeFile}.${randomUUID()}.bak`, fs.constants.COPYFILE_EXCL);
+            if (backup) writeDocument(`${storeFile}.${randomUUID()}.bak`, protectPushConfig(globalDocument, true));
             fs.mkdirSync(stage, { recursive: true });
             for (const [id, config] of Object.entries(configs)) {
                 const file = path.join(stage, accountFilename(id));
@@ -117,11 +146,27 @@ function createConfigStorage(storeFile: string) {
         }
     }
 
+    function protectLegacyBackups(): void {
+        const directory = path.dirname(storeFile);
+        const prefix = `${path.basename(storeFile)}.`;
+        if (!fs.existsSync(directory)) return;
+        for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
+            if (!entry.isFile() || !entry.name.startsWith(prefix)
+                || !/^[a-f0-9-]{36}\.bak$/i.test(entry.name.slice(prefix.length))) continue;
+            const file = path.join(directory, entry.name);
+            const original = assertObject(readJsonFileStrict(file), file);
+            const protectedDocument = protectPushConfig(original, true);
+            if (original !== protectedDocument) writeDocument(file, protectedDocument);
+        }
+    }
+
     function load(options: { migrate?: boolean } = {}): Record<string, any> {
         try {
-            const data = assertObject(readJsonFileStrict(storeFile, () => ({})), storeFile);
+            const stored = assertObject(readJsonFileStrict(storeFile, () => ({})), storeFile);
+            const data = protectPushConfig(stored, false);
             globalDocument = data;
-            globalJson = JSON.stringify(data, null, 2);
+            const needsProtection = stored === data && !!data.offlineReminder && fs.existsSync(storeFile);
+            globalJson = needsProtection ? null : JSON.stringify(stored, null, 2);
             accountJson.clear();
             split = false;
             const version = data.accountConfigStorageVersion;
@@ -133,12 +178,13 @@ function createConfigStorage(storeFile: string) {
                 // Leftover aggregate settings (failed cleanup, or edits made by an
                 // older version) are about to be dropped; keep a copy first.
                 if (options.migrate !== false && Object.keys(legacy).length) {
-                    fs.copyFileSync(storeFile, `${storeFile}.${randomUUID()}.bak`, fs.constants.COPYFILE_EXCL);
+                    writeDocument(`${storeFile}.${randomUUID()}.bak`, protectPushConfig(data, true));
                 }
             }
             else if (version !== undefined) throw new Error('Missing account-configs directory');
             else if (options.migrate !== false && Object.keys(legacy).length) configs = publishSplit(legacy, true);
-            if (split && options.migrate !== false) saveGlobal(data);
+            if (options.migrate !== false && (split || needsProtection)) saveGlobal(data);
+            if (options.migrate !== false) protectLegacyBackups();
             return { ...data, accountConfigs: configs };
         } catch (error: any) {
             throw storageError('读取', storeFile, error);

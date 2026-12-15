@@ -404,7 +404,9 @@ async function main() {
     }
 }
 
-main().catch(error => {
+if (require.main === module) main().catch(error => {
     console.error(`[失败] ${error.message}`);
     process.exitCode = 1;
 });
+
+module.exports = { validateSelectedConfigs };

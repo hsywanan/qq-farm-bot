@@ -7,19 +7,53 @@
 | 脚本 | 用途 |
 | --- | --- |
 | `download-game-config.js` | 从微信小程序 CDN 定位、下载并校验游戏 JSON 配置 |
+| `check-game-config.cjs` | 比对候选配置与仓库数据，校验差异及引用 |
 | `download-game-images.js` | 根据游戏配置和 Cocos manifest 下载准确的 PNG 资源 |
 | `decode-latest-protocols.js` | 解码选定的 WebSocket 抓包并保留未知 protobuf 字段 |
-| `analyze-keepalive-capture.js` | 只输出非敏感的版本、心跳和 Gateway Token 形态统计 |
 | `decode-shop-protocols.js` | 解码神秘商人、商城列表、购买响应及相关通知 |
 | `audit-qingmei-flow.js` | 按时间顺序输出青梅活动抓包的精简审计记录 |
 
 所有命令均在仓库根目录执行。
+
+## 发布产物验证
+
+四种平台的可执行文件打包后，由各自的发布任务执行独立运行验证。验证会把文件复制到临时目录，从另一个工作目录启动，核对面板脚本、内置物品配置、账号接口的登录要求、同级数据目录、重启数据和内置工作进程。测试账号只写入临时目录。
+
+Windows 本地可在仓库根目录用 CMD 验证新打包的文件。
+
+```cmd
+node tools\check-release-runtime.cjs binary core\dist\bin\Farm-Helper.exe
+```
+
+Docker 发布任务先等待 Compose 两个服务通过健康检查，再用 `node tools/check-release-runtime.cjs http 3007 --require-session-host` 核对本机面板、脚本、物品配置和登录要求，并确认面板能连到会话宿主。独立面板可省略 `--require-session-host`。该模式只发起读取请求。
+
+### 2026-12-04 本地验收记录
+
+| 验收项 | 已核实 | 本轮跳过 |
+| --- | --- | --- |
+| 以薯换福 | 实服领种、分享加价和种子到账与背包、流水一致，重新上线后仍可读回。兑换拦截了余额不足、报价变动、超限和无效数量。此前一个账号请求兑换时，服务器返回购买上限，余额和限购余量未变。Lu 用背包种子种下 18 株红薯，用库存有机化肥催熟其中 5 株并收获 120 个蜜薯。按 231 福气币的当日收购价出售 31 个，到账 7,161 福气币。兑换 1 份「化肥（1 小时）」后，福气币为 161，兑换余量由 50 减至 49，背包化肥由 3 份增至 4 份。出售与兑换金额及物品均与收支流水一致。 | — |
+| 农牧场与宠物 | 实号读取了土地、牧场设施、生涯、宠物和狗粮状态。自动化测试覆盖轮养、守护和暂停期间阻止自动任务。轮养进度写入失败时保留上次成功保存的位置，恢复写入后可重新保存已确认的位置。Lu 的窝按轮养策略自动补栏 4 只鸡，游戏余额和收支流水确认扣款 8 金券。牧羊犬在白萝卜首批成熟前约 19 秒上场，首批收获约 5 秒后自动收回。单选及批量铲除 3 株未枯萎作物，剩余次数由 24 降至 21。暂停期间手动「一键全收」收获 18 块地，地块进入枯萎状态，金币与购买流水确认收获后没有买种或补种。批量铲除 18 株枯萎作物后地块全部清空，剩余次数仍为 21。测试后读回并确认原设置。 | — |
+
+## 备份与恢复
+
+停止面板和会话宿主后再备份。下面的命令在项目根目录运行，示例使用 CMD，备份和恢复目录要求尚未创建。
+
+```cmd
+node tools/state-backup.cjs keygen D:\Keys\farm-backup.key
+set "FARM_BACKUP_KEY_FILE=D:\Keys\farm-backup.key"
+node tools/state-backup.cjs create backup core/data runtime
+node tools/state-backup.cjs check backup
+node tools/state-backup.cjs restore backup restored-data restored-runtime
+```
+
+把示例里的数据目录和运行目录改成实际路径。密钥目录需提前存在，并与备份分开保存。新备份的文件内容和清单使用 AES-256-GCM 加密，文件名可见。应用默认生成的存储密钥随加密备份恢复。若自行通过环境变量指定了面板或微信授权密钥文件，也需要单独保存并在恢复时配置对应路径。旧版未加密备份可以在 `check` 或 `restore` 命令末尾加上 `--legacy` 读取。
 
 ## 游戏配置下载
 
 `download-game-config.js` 用于从微信小程序当前 CDN 中定位、下载并解析以下资源：
 
 - `ItemInfo.json`
+- `Goods.json`
 - `Plant.json`
 - `RoleLevel.json`
 - `Land.json`
@@ -62,6 +96,7 @@ node tools/download-game-config.js --help
 
 ```text
 tools/json/ItemInfo.json
+tools/json/Goods.json
 tools/json/Plant.json
 tools/json/RoleLevel.json
 tools/json/Land.json
@@ -73,11 +108,21 @@ tools/json/allconfig/<其他配置名>.json
 
 它不会自动覆盖 `core/src/gameConfig`，也不会修改任何 `package.json` 或运行中的账号配置。需要正式更新 bot 配置时，应先人工检查新旧数据差异，再决定是否复制。
 
+### 替换前校验
+
+下载到单独的候选目录后，运行下列命令。目录根部和 `allconfig/` 都可以放候选表。同名表同时出现时须一致。工具会用候选表覆盖内存里的仓库配置，校验完整组合中的主键、物品引用、商店商品数量、价格、币种、限购、等级和土地升级费用，并列出新增、移除、修改的编号和发生变化的字段。共同条目发生重排时也会提示。
+
+```cmd
+node tools\check-game-config.cjs "D:\path\to\game-config-output"
+```
+
+加 `--json` 可输出机器可读报告。支持物品、商店、植物、角色等级、土地、土地等级、土地升级、变异、加成和图鉴这十张表。检查通过后再挑选需要更新的配置。配置检查只比对本地文件，活动开放时间、奖励回执及图标资源仍需分别核对。
+
 ### 解析流程
 
 1. 在反编译源码的 `src/settings.*.json` 中读取 CDN 地址和 `mainscene` bundle 版本。
 2. 下载 `mainscene` 的 Cocos bundle manifest。
-3. 扫描 manifest 中全部 `config/*` 资源，解析压缩 UUID 和 import hash。代码指定的 7 项写入 `tools/json` 根目录，其余配置写入 `tools/json/allconfig`。
+3. 扫描 manifest 中全部 `config/*` 资源，解析压缩 UUID 和 import hash。代码指定的 8 项写入 `tools/json` 根目录，其余配置写入 `tools/json/allconfig`。
 4. 并发下载对应的 `cc.TextAsset`。
 5. 对 `text` 先进行 Base64 解码，再使用小程序当前的配置密钥循环 XOR，得到原始 UTF-8 JSON。
 6. 校验指定配置的 ID、变异 `effect_name`、Plant 引用、等级连续性以及土地网格坐标唯一性。
@@ -179,14 +224,6 @@ pnpm -C core exec node ../tools/decode-latest-protocols.js "D:\path\to\captures"
 ```
 
 脚本会读取目录中的 `.bin` WebSocket 帧，解码背包、物品使用、任务、赛季和活动操作等已选协议，同时输出无法匹配到类型的原始 protobuf 字段。
-
-### 保活协议安全审计
-
-```bash
-pnpm -C core exec tsx ../tools/analyze-keepalive-capture.js "D:\path\to\captures"
-```
-
-脚本会严格比较完整握手中的非敏感参数、Login/Heartbeat 版本、Heartbeat wire 字段、25 秒间隔和 Token 形态。报告不会包含 Code、完整 URL、原始 Token、GID 或业务消息正文，适合直接用于版本与保活回归核对。
 
 ### 商城协议解码
 

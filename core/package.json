@@ -1,6 +1,6 @@
 {
   "name": "qq-farm-bot",
-  "version": "20261117",
+  "version": "20261213",
   "description": "",
   "license": "ISC",
   "author": "",
@@ -17,8 +17,8 @@
     "typecheck": "tsc --noEmit",
     "build:release": "tsc && tsc -p tsconfig.client.json && node ../tools/package-release.cjs",
     "build:win": "tsc && tsc -p tsconfig.client.json && node ../tools/package-release.cjs node18-win-x64",
-    "build:linux": "tsc && tsc -p tsconfig.client.json && pkg . --no-bytecode --targets node18-linux-x64 --out-path dist/bin",
-    "build:mac": "tsc && tsc -p tsconfig.client.json && pkg . --no-bytecode --targets node18-macos-x64,node18-macos-arm64 --out-path dist/bin",
+    "build:linux": "tsc && tsc -p tsconfig.client.json && node ../tools/package-release.cjs node18-linux-x64",
+    "build:mac": "tsc && tsc -p tsconfig.client.json && node ../tools/package-release.cjs node18-macos-x64 node18-macos-arm64",
     "lint": "eslint . --fix",
     "test": "pnpm run build:ts && node --test tests/*.test.js"
   },
@@ -28,6 +28,7 @@
     "express": "^4.21.0",
     "long": "^5.3.2",
     "node-fetch": "^2.7.0",
+    "node-sqlite3-wasm": "0.8.58",
     "protobufjs": "^8.0.0",
     "pushoo": "^0.1.11",
     "socket.io": "^4.8.3",
@@ -57,7 +58,8 @@
       "src/proto/**/*",
       "src/activity-data/**/*",
       "src/utils/tsdk.wasm",
-      "src/utils/tsdk-wx.wasm"
+      "src/utils/tsdk-wx.wasm",
+      "node_modules/node-sqlite3-wasm/dist/node-sqlite3-wasm.wasm"
     ]
   },
   "files": [

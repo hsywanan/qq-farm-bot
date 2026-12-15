@@ -94,11 +94,10 @@ export interface FriendPetSyncResult {
 }
 
 function isSyncEnabled(): { enabled: boolean; reason: string } {
-    if (!isAutomationOn('friend')) return { enabled: false, reason: 'friend_off' };
     if (!isAutomationOn('friend_help')) return { enabled: false, reason: 'friend_help_off' };
     // 护主犬开关关闭时，这份数据没有消费方，一个额外 RPC 都不应该花；
     // Enter 回包的顺手写入不受影响，开关重新打开时已有一部分结论可用。
-    if (!isAutomationOn('friend_help_protect_dog_ignore_exp_limit')) {
+    if (!isAutomationOn('friend_help_protect_dog_only') && !isAutomationOn('friend_help_protect_dog_ignore_exp_limit')) {
         return { enabled: false, reason: 'protect_dog_bypass_off' };
     }
     return { enabled: true, reason: '' };

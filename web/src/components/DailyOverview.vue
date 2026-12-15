@@ -3,13 +3,15 @@ import { computed } from 'vue'
 
 const props = withDefaults(defineProps<{
   dailyGifts: any
+  title?: string
   emptyText?: string
-}>(), { emptyText: '暂无每日奖励数据' })
+}>(), { emptyText: '暂无每日奖励数据', title: '每日礼包' })
 
 const GIFT_ICONS: Record<string, string> = {
   task_claim: 'i-carbon-task-complete',
   email_rewards: 'i-carbon-email',
   mall_free_gifts: 'i-carbon-shopping-bag',
+  ranch_ad_benefit: 'i-carbon-video',
   daily_share: 'i-carbon-share',
   vip_daily_gift: 'i-carbon-star',
   month_card_gift: 'i-carbon-calendar',
@@ -51,6 +53,11 @@ function getGiftStatusText(gift: any) {
     if (gift.result === 'none' && gift.doneToday)
       return '今日已检查（无奖励）'
   }
+  if (gift.key === 'ranch_ad_benefit') {
+    if (gift.doneToday)
+      return '今日已领取'
+    return gift.result === 'ad_required' ? '游戏内看广告领取' : '暂不可领'
+  }
   if (gift.result === 'error')
     return '领取失败'
   if (gift.result === 'partial')
@@ -87,6 +94,8 @@ function formatGiftSubText(gift: any) {
     if (!gift.doneToday)
       return scheduleText
   }
+  if (gift.key === 'ranch_ad_benefit')
+    return gift.lastAt ? `最近核对 ${formatTime(Number(gift.lastAt))}` : ''
   if (gift.result === 'error' || gift.result === 'partial')
     return gift.lastAt ? `最近检查 ${formatTime(Number(gift.lastAt))}` : '等待下次检查'
   if (gift.key === 'daily_share' && gift.mode === 'check_only') {
@@ -129,11 +138,11 @@ function formatGiftProgress(gift: any) {
 
 <template>
   <section class="personal-panel__card farm-card rounded-xl p-4">
-    <h3 class="mb-3 flex shrink-0 items-center gap-2 font-medium" style="color: var(--theme-primary, #ec4899)">
+    <h2 class="mb-3 flex shrink-0 items-center gap-2 text-base font-semibold" style="color: var(--theme-primary, #ec4899)">
       <span class="i-carbon-gift" />
-      <span>每日礼包 & 任务</span>
-    </h3>
-    <div class="personal-panel__scroll custom-scrollbar" role="region" aria-label="每日礼包与任务列表" tabindex="0">
+      <span>{{ title }}</span>
+    </h2>
+    <div class="personal-panel__scroll custom-scrollbar" role="region" :aria-label="`${title}列表`" tabindex="0">
       <div
         v-if="!hasDailyData"
         class="rounded-xl p-6 text-center text-sm"

@@ -1,0 +1,35 @@
+{
+  "source": "Official client 92 asset manifest",
+  "icons": [
+    {
+      "file": "pet-diary.png",
+      "path": "gui/texture/gotoJump/icon_S3",
+      "url": "https://cdn-resource.nqf.qq.com/release/remote/extraRes/native/2d/2d49986f-4152-496e-930b-5b2fecfea775.b569f.png",
+      "sha256": "0bf5bb4472e465e5cd3b0a030f6beddaaaf0acdad4a86d2ee1425d3434d48ba8"
+    },
+    {
+      "file": "red-flower.png",
+      "path": "gui/texture/gotoJump/icon_redFlower",
+      "url": "https://cdn-resource.nqf.qq.com/release/remote/extraRes/native/63/633e5b53-a35a-4d35-9efa-d00c6c27f150.e4e40.png",
+      "sha256": "f20d603f3388b9460de2f22b93eb91b042fbb1c8101bb13073cfb46b16deec8e"
+    },
+    {
+      "file": "weather-bottle.png",
+      "path": "gui/texture/gotoJump/icon_weatherBottle",
+      "url": "https://cdn-resource.nqf.qq.com/release/remote/extraRes/native/e1/e1c7e133-64ee-4dee-82f1-8b217be1401d.885b1.png",
+      "sha256": "d7ebfa5c306990a1b91ba6960eea85d3bdae7e6819dbf09214d21fe4dacb0fdc"
+    },
+    {
+      "file": "qixi.png",
+      "path": "gui/texture/gotoJump/icon_qixi",
+      "url": "https://cdn-resource.nqf.qq.com/release/remote/extraRes/native/63/630c76a7-7e9a-49c4-b79d-36679a7f69e4.98a0f.png",
+      "sha256": "bd7a184baf3ded0bd387ab2bb01ed3f3368dd8744c59558169392b3a2c684a9c"
+    },
+    {
+      "file": "liqueur.png",
+      "path": "gui/texture/gotoJump/icon_liqueur",
+      "url": "https://cdn-resource.nqf.qq.com/release/remote/extraRes/native/5c/5c9d260d-7001-489f-b238-cb5981ce7919.68504.png",
+      "sha256": "d5996b22a99bf1775873c13dd1b4664c128b6fdcd982f453834cc0bb1b9de7a4"
+    }
+  ]
+}

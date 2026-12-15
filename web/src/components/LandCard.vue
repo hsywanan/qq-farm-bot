@@ -288,7 +288,7 @@ function markMutantIconFailed(effect: any) {
 
 <template>
   <div
-    class="land-card relative min-h-[160px] flex flex-col items-center border-2 cartoon-card rounded-2xl p-3 transition-all duration-300 hover:shadow-lg hover:-translate-y-0.5"
+    class="land-card relative min-h-[160px] flex flex-col items-center border cartoon-card rounded-xl p-3"
     :class="[
       getLandStatusClass(land),
       {
@@ -337,7 +337,7 @@ function markMutantIconFailed(effect: any) {
       class="plant-container mb-1 mt-5 h-12 w-12 flex items-center justify-center"
       :class="{ 'animate-plant-grow': land.matureInSec > 0 }"
     >
-      <img
+      <img alt="" width="48" height="48"
         v-if="land.seedImage"
         :src="getSafeImageUrl(land.seedImage)"
         class="max-h-full max-w-full object-contain drop-shadow-sm"
@@ -509,14 +509,7 @@ function markMutantIconFailed(effect: any) {
 </template>
 
 <style scoped>
-/* Land colors stay independent from the shared glass-card surface. */
-.land-card {
-  border-width: 2px;
-  border-radius: 8px;
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.38),
-    0 8px 20px rgba(40, 48, 44, 0.12);
-}
+.land-card { border-radius:12px; content-visibility:auto; contain-intrinsic-size:auto 176px; }
 .land-card--selectable {
   cursor: pointer;
   user-select: none;
@@ -525,14 +518,7 @@ function markMutantIconFailed(effect: any) {
   outline: 3px solid rgba(37, 116, 88, 0.34);
   outline-offset: 3px;
 }
-.land-card--selected {
-  border-color: #257458 !important;
-  box-shadow:
-    inset 0 0 0 2px rgba(255, 255, 255, 0.72),
-    0 0 0 3px rgba(37, 116, 88, 0.2),
-    0 12px 24px rgba(37, 116, 88, 0.18) !important;
-  transform: translateY(-2px);
-}
+.land-card--selected { border-color:var(--ui-primary) !important; background:var(--ui-primary-soft); box-shadow:0 0 0 2px var(--ui-primary) !important; }
 .land-card--selection-disabled {
   cursor: not-allowed;
   filter: saturate(0.65);
@@ -548,10 +534,10 @@ function markMutantIconFailed(effect: any) {
   line-height: 1.1;
 }
 .selection-cue--ready {
-  color: #257458;
+  color: var(--ui-primary);
 }
 .selection-cue--selected {
-  color: #257458;
+  color: var(--ui-primary);
 }
 .selection-cue--disabled {
   color: #7d8782;
@@ -571,8 +557,8 @@ function markMutantIconFailed(effect: any) {
 }
 .selection-cue--selected .selection-cue__mark {
   color: #fff;
-  border-color: #257458;
-  background: #257458;
+  border-color: var(--ui-primary);
+  background: var(--ui-primary);
 }
 .selection-cue--disabled .selection-cue__mark {
   color: #7d8782;
@@ -596,319 +582,10 @@ function markMutantIconFailed(effect: any) {
   background: rgba(239, 242, 240, 0.96);
 }
 
-.land-card:hover:not(.land-card--selection-disabled):not(.land-card--selected) {
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.45),
-    0 12px 26px rgba(40, 48, 44, 0.16);
-  transform: translateY(-1px);
-}
+.land-card:hover:not(.land-card--selection-disabled):not(.land-card--selected) { border-color:var(--ui-border-strong); box-shadow:none; }
 
-/* ===== Soil Texture Backgrounds by Level ===== */
-.soil-level-0 {
-  background: linear-gradient(180deg, #f5f0e8 0%, #e8dcc8 60%, #d4c4a0 100%);
-  border-color: #c9b88a;
-}
-.soil-level-1 {
-  /* 普通土地 */
-  background: linear-gradient(180deg, #f5f0e8 0%, #e8dcc8 60%, #d4c4a0 100%);
-  border-color: #c9b88a;
-}
-.soil-level-2 {
-  /* 红土地 — reddish-brown */
-  background:
-    radial-gradient(ellipse at 30% 70%, rgba(180, 80, 40, 0.2) 0%, transparent 50%),
-    radial-gradient(ellipse at 70% 25%, rgba(160, 60, 30, 0.15) 0%, transparent 45%),
-    linear-gradient(180deg, #e8b09a 0%, #c87850 45%, #a85830 100%);
-  border-color: #984828;
-}
-.soil-level-3 {
-  /* 黑土地 — dark rich soil */
-  background:
-    radial-gradient(ellipse at 25% 75%, rgba(40, 40, 40, 0.3) 0%, transparent 50%),
-    radial-gradient(ellipse at 80% 20%, rgba(60, 50, 40, 0.2) 0%, transparent 45%),
-    linear-gradient(180deg, #6b6058 0%, #4a3f35 45%, #2e2520 100%);
-  border-color: #3a2f25;
-  color: #e8e0d8;
-}
-.soil-level-4 {
-  /* 金土地 — golden shimmer */
-  background:
-    radial-gradient(ellipse at 30% 60%, rgba(255, 215, 0, 0.35) 0%, transparent 50%),
-    radial-gradient(ellipse at 70% 30%, rgba(255, 200, 50, 0.25) 0%, transparent 45%),
-    linear-gradient(180deg, #fff0b0 0%, #f0d060 45%, #d4a820 100%);
-  border-color: #c09818;
-}
-.soil-level-5 {
-  /* 紫金土地 — purple-gold shimmer */
-  background:
-    radial-gradient(ellipse at 25% 65%, rgba(168, 85, 247, 0.3) 0%, transparent 50%),
-    radial-gradient(ellipse at 70% 30%, rgba(255, 215, 0, 0.3) 0%, transparent 45%),
-    linear-gradient(180deg, #f0e0ff 0%, #d4a8f0 30%, #c084fc 60%, #a855f7 100%);
-  border-color: #9333ea;
-}
-
-.soil-level-6 {
-  background: linear-gradient(180deg, #e8f8ff 0%, #b5d9eb 60%, #82bddf 100%);
-  border-color: #367caa;
-}
-
-.land-locked {
-  background: linear-gradient(180deg, #e8e8e8 0%, #d0d0d0 100%);
-}
-.land-dead {
-  background: linear-gradient(180deg, #b0b0b0 0%, #888888 100%);
-}
-
-/* ===== Level-specific border accents ===== */
-.soil-level-1 {
-  border-color: #c9b88a;
-}
-.soil-level-2 {
-  border-color: #984828;
-}
-.soil-level-3 {
-  border-color: #5a4f45;
-}
-.soil-level-4 {
-  border-color: #c09818;
-}
-.soil-level-5 {
-  border-color: #9333ea;
-}
-
-/* ===== Harvestable / Stealable highlights — 增强发光效果 ===== */
-.land-harvestable {
-  box-shadow:
-    0 0 0 3px #f0c040,
-    0 0 16px rgba(240, 192, 64, 0.35),
-    0 3px 0 rgba(0, 0, 0, 0.15);
-}
-
-@keyframes pulse-glow-gold {
-  0%,
-  100% {
-    box-shadow:
-      0 0 0 3px #f0c040,
-      0 0 12px rgba(240, 192, 64, 0.3),
-      0 3px 0 rgba(0, 0, 0, 0.15);
-  }
-  50% {
-    box-shadow:
-      0 0 0 4px #f0c040,
-      0 0 24px rgba(240, 192, 64, 0.5),
-      0 3px 0 rgba(0, 0, 0, 0.15);
-  }
-}
-
-.land-stealable {
-  box-shadow:
-    0 0 0 3px #a855f7,
-    0 0 16px rgba(168, 85, 247, 0.35),
-    0 3px 0 rgba(0, 0, 0, 0.15);
-}
-
-/* ===== Plant Growth Animation ===== */
-.animate-plant-grow {
-  animation: plant-grow 0.45s ease-out both;
-}
-
-.land-card {
-  content-visibility: auto;
-  contain-intrinsic-size: auto 160px;
-}
-
-@keyframes plant-grow {
-  0% {
-    transform: scale(0.96) translateY(2px);
-    opacity: 0.75;
-  }
-  100% {
-    transform: scale(1) translateY(0);
-    opacity: 1;
-  }
-}
-
-/* ===== Golden shimmer for level 4 ===== */
-@keyframes golden-shimmer {
-  0%,
-  100% {
-    box-shadow:
-      0 0 8px rgba(255, 215, 0, 0.2),
-      var(--theme-shadow-sm, 0 2px 8px rgba(0, 0, 0, 0.08));
-  }
-  50% {
-    box-shadow:
-      0 0 16px rgba(255, 215, 0, 0.4),
-      0 0 32px rgba(255, 215, 0, 0.15),
-      var(--theme-shadow-md, 0 4px 12px rgba(0, 0, 0, 0.12));
-  }
-}
-
-@keyframes purple-gold-shimmer {
-  0%,
-  100% {
-    box-shadow:
-      0 0 8px rgba(168, 85, 247, 0.2),
-      0 0 4px rgba(255, 215, 0, 0.15),
-      var(--theme-shadow-sm, 0 2px 8px rgba(0, 0, 0, 0.08));
-  }
-  50% {
-    box-shadow:
-      0 0 16px rgba(168, 85, 247, 0.4),
-      0 0 24px rgba(255, 215, 0, 0.2),
-      var(--theme-shadow-md, 0 4px 12px rgba(0, 0, 0, 0.12));
-  }
-}
-
-/* ===== Cartoon Progress Bar (farm-progress) ===== */
-.farm-progress {
-  width: 100%;
-  height: 10px;
-  background: linear-gradient(180deg, #d4c8a0 0%, #c0b080 100%);
-  border-radius: var(--theme-radius-md, 8px);
-  overflow: hidden;
-  box-shadow:
-    inset 0 2px 4px rgba(0, 0, 0, 0.15),
-    0 1px 2px rgba(255, 255, 255, 0.3);
-  position: relative;
-  border: 1px solid rgba(0, 0, 0, 0.08);
-}
-
-.farm-progress::before {
-  content: '';
-  position: absolute;
-  top: 1px;
-  left: 2px;
-  right: 2px;
-  height: 3px;
-  background: linear-gradient(90deg, rgba(255, 255, 255, 0.5), rgba(255, 255, 255, 0.15));
-  border-radius: 6px 6px 0 0;
-  pointer-events: none;
-  z-index: 1;
-}
-
-.farm-progress-fill {
-  height: 100%;
-  background: linear-gradient(180deg, #6dd400 0%, #44a800 40%, #2d8000 100%);
-  border-radius: var(--theme-radius-md, 8px);
-  transition: width 1s linear;
-  position: relative;
-  box-shadow:
-    inset 0 1px 3px rgba(255, 255, 255, 0.4),
-    inset 0 -1px 2px rgba(0, 0, 0, 0.15);
-}
-
-.farm-progress-fill::after {
-  content: '';
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  background: linear-gradient(90deg, transparent 0%, rgba(255, 255, 255, 0.35) 50%, transparent 100%);
-  border-radius: var(--theme-radius-md, 8px);
-}
-
-@keyframes progress-shimmer {
-  0% {
-    transform: translateX(-100%);
-  }
-  100% {
-    transform: translateX(200%);
-  }
-}
-
-/* ===== Status Badge Animations ===== */
-
-/* Water drop animation */
-.badge-water {
-  background: linear-gradient(135deg, #e0f2fe, #bae6fd);
-  color: #0369a1;
-  animation: water-drop 1.5s ease-in-out infinite;
-}
-.dark .badge-water {
-  background: rgba(56, 189, 248, 0.2);
-  color: #7dd3fc;
-}
-
-@keyframes water-drop {
-  0%,
-  100% {
-    transform: translateY(0) scale(1);
-  }
-  30% {
-    transform: translateY(-3px) scale(1.1);
-  }
-  50% {
-    transform: translateY(1px) scale(0.95);
-  }
-  70% {
-    transform: translateY(-1px) scale(1.02);
-  }
-}
-
-/* Bug wiggle animation */
-.badge-bug {
-  background: linear-gradient(135deg, #fee2e2, #fecaca);
-  color: #dc2626;
-  animation: cartoon-wiggle 0.6s ease-in-out infinite;
-}
-.dark .badge-bug {
-  background: rgba(239, 68, 68, 0.2);
-  color: #fca5a5;
-}
-
-@keyframes cartoon-wiggle {
-  0%,
-  100% {
-    transform: rotate(0deg);
-  }
-  20% {
-    transform: rotate(-8deg);
-  }
-  40% {
-    transform: rotate(8deg);
-  }
-  60% {
-    transform: rotate(-5deg);
-  }
-  80% {
-    transform: rotate(5deg);
-  }
-}
-
-/* Harvest sparkle animation */
-.badge-harvest {
-  background: linear-gradient(135deg, #fef9c3, #fde68a);
-  color: #b45309;
-  animation: sparkle 1.2s ease-in-out infinite;
-}
-.dark .badge-harvest {
-  background: rgba(245, 158, 11, 0.2);
-  color: #fcd34d;
-}
-
-@keyframes sparkle {
-  0%,
-  100% {
-    transform: scale(1);
-    filter: brightness(1);
-  }
-  25% {
-    transform: scale(1.15);
-    filter: brightness(1.2);
-  }
-  50% {
-    transform: scale(1);
-    filter: brightness(1);
-  }
-  75% {
-    transform: scale(1.1);
-    filter: brightness(1.15);
-  }
-}
-
-/* Pale land surfaces keep every level recognizable without the old heavy texture. */
+/* Land type stays in its badge. The surface is reserved for selection and readiness. */
+[class*="soil-level-"] { background:var(--ui-surface-solid); border-color:var(--ui-border); color:var(--ui-ink); }
 .land-card {
   min-height: 176px;
   border-width: 1px;
@@ -918,41 +595,14 @@ function markMutantIconFailed(effect: any) {
 .land-card:hover {
   box-shadow: var(--ui-shadow-md);
 }
-.soil-level-0 {
-  border-color: #ddd8ca;
-  background: #f8f6f0;
-}
-.soil-level-1 {
-  border-color: #e7d49a;
-  background: #fff8df;
-}
-.soil-level-2 {
-  border-color: #e8b8ac;
-  background: #fff0ed;
-}
-.soil-level-3 {
-  border-color: #bcb8b1;
-  color: var(--ui-ink);
-  background: #efeeeb;
-}
-.soil-level-4 {
-  border-color: #e7d46c;
-  background: #fffbdc;
-}
-.soil-level-5 {
-  border-color: #c9b9e6;
-  color: var(--ui-ink);
-  background: #f4effc;
-}
-.land-locked {
-  border-color: #d6dbd5;
-  background: #f0f2ef;
-}
-.land-dead {
-  border-color: #c7cbc6;
-  color: var(--ui-muted);
-  background: #e7e9e6;
-}
+
+
+
+
+
+
+.land-locked { border-color:var(--ui-border); background:var(--ui-surface-soft); }
+.land-dead { border-color:var(--ui-border); color:var(--ui-muted); background:var(--ui-surface-soft); }
 .land-harvestable {
   border-color: rgba(67, 141, 99, 0.48);
   box-shadow:
@@ -966,8 +616,8 @@ function markMutantIconFailed(effect: any) {
     var(--ui-shadow-sm);
 }
 .farm-progress {
-  height: 6px;
-  border: 0;
+  width:100%; overflow:hidden; border-radius:4px; height:4px;
+  border:0;
   background: rgba(113, 125, 116, 0.12);
   box-shadow: none;
 }
@@ -977,7 +627,7 @@ function markMutantIconFailed(effect: any) {
   display: none;
 }
 .farm-progress-fill {
-  background: linear-gradient(90deg, #ef8ca0, #efc76f, #8acb8f, #75b8cf, #aa8bd0);
+  height:100%; border-radius:inherit; background:var(--ui-teal);
   box-shadow: none;
 }
 .badge-water,
@@ -1124,39 +774,15 @@ function markMutantIconFailed(effect: any) {
   background: rgba(20, 80, 50, 0.35);
   border-color: rgba(181, 220, 184, 0.35);
 }
-/* ===== 深色土地 =====
-   注意：scoped 样式里 :global(.dark) .x 会被编译成 .dark{}（丢掉 .x），必须写成 .dark .x。
-   深灰卡面 + 等级色的顶部渐变和描边区分土地等级；带上 .land-card 以压过上方的浅色土地规则。 */
+/* 深色卡面沿用通用表面；土地等级由现有徽章区分。 */
 .dark .land-card {
-  --land-tint: #9aa3ad;
-  border-color: color-mix(in srgb, var(--land-tint) 30%, transparent);
+  border-color: var(--ui-border);
   color: var(--ui-ink);
-  background: linear-gradient(180deg, color-mix(in srgb, var(--land-tint) 13%, #1d2228) 0%, #1a1f25 62%);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3);
+  background: var(--ui-surface-solid);
+  box-shadow: none;
 }
-.dark .land-card.soil-level-1 {
-  --land-tint: #c9a867;
-}
-.dark .land-card.soil-level-2 {
-  --land-tint: #e08a6e;
-}
-.dark .land-card.soil-level-3 {
-  --land-tint: #8d939b;
-}
-.dark .land-card.soil-level-4 {
-  --land-tint: #e6c35a;
-}
-.dark .land-card.soil-level-5 {
-  --land-tint: #b892f0;
-}
-.dark .land-card.land-locked {
-  --land-tint: #6b737d;
-  opacity: 0.72;
-}
-.dark .land-card.land-dead {
-  --land-tint: #6b737d;
-  color: var(--ui-muted);
-}
+.dark .land-card.land-locked { border-color:var(--ui-border); background:var(--ui-surface-soft); }
+.dark .land-card.land-dead { border-color:var(--ui-border); color:var(--ui-muted); background:var(--ui-surface-soft); }
 .dark .land-card.land-harvestable {
   border-color: color-mix(in srgb, var(--ui-primary) 55%, transparent);
   box-shadow:

@@ -1,3 +1,4 @@
+import { currentOperationReceipt, markOperationSent } from './operation-receipt';
 export {};
 const { Buffer } = require('node:buffer');
 const { performance } = require('node:perf_hooks');
@@ -480,9 +481,11 @@ async function sendMsg(context: ConnectionContext, serviceName: string, methodNa
 
 /** Promise 版发送 */
 function sendMsgAsync(serviceName: string, methodName: string, bodyBytes: Buffer, timeoutOrOptions: number | SendMsgOptions = 20000): Promise<{ body: Buffer; meta: any }> {
-    const options: SendMsgOptions = typeof timeoutOrOptions === 'number'
+    const rawOptions: SendMsgOptions = typeof timeoutOrOptions === 'number'
         ? { timeoutMs: timeoutOrOptions }
         : (timeoutOrOptions || {});
+    const receipt = currentOperationReceipt();
+    const options: SendMsgOptions = {...rawOptions, onSent: () => { markOperationSent(receipt,serviceName,methodName); rawOptions.onSent?.(); }};
     const timeoutMs = Math.max(1, Number(options.timeoutMs) || 20000);
     const expectedErrorCodes = new Set((options.expectedErrorCodes || []).map(Number).filter(Number.isFinite));
     const criticalLane: CriticalLane | undefined = options.criticalLane === 'heartbeat' || options.criticalLane === 'ace'

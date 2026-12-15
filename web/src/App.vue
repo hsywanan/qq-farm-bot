@@ -16,11 +16,11 @@ import { useAppUpdateStore } from '@/stores/app-update'
 import { useStatusStore } from '@/stores/status'
 import { createNaiveThemeOverrides } from '@/ui/naive-theme'
 
-const { isDark } = storeToRefs(useAppStore())
+const { isDark, themeAccent } = storeToRefs(useAppStore())
 const appUpdateStore = useAppUpdateStore()
 const statusStore = useStatusStore()
 const { realtimeReconnecting, realtimeReconnectCount, serverWebBuildId } = storeToRefs(statusStore)
-const themeOverrides = computed(() => createNaiveThemeOverrides(isDark.value))
+const themeOverrides = computed(() => createNaiveThemeOverrides(isDark.value, themeAccent.value))
 
 watch([realtimeReconnecting, realtimeReconnectCount], ([reconnecting, count]) => {
   appUpdateStore.syncSocketState(reconnecting, count)
